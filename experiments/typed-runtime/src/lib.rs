@@ -111,16 +111,23 @@ pub struct Work {
     pub tickets_enqueued: u64,
     pub tickets_processed: u64,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Key {
     index: u32,
     generation: u32,
 }
-#[derive(Debug)]
 pub struct Handle<T> {
     runtime: u64,
     key: Key,
     marker: PhantomData<(T, Rc<()>)>,
+}
+impl<T> std::fmt::Debug for Handle<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Handle")
+            .field("runtime", &self.runtime)
+            .field("key", &self.key)
+            .finish()
+    }
 }
 impl<T> Copy for Handle<T> {}
 impl<T> Clone for Handle<T> {
@@ -396,6 +403,14 @@ fn header_mut(g: &mut Graph, key: Key) -> Result<&mut Hot> {
     }
 }
 
+impl std::fmt::Debug for Runtime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Runtime")
+            .field("identity", &self.0.id)
+            .field("status", &self.status())
+            .finish_non_exhaustive()
+    }
+}
 impl Default for Runtime {
     fn default() -> Self {
         Self::new()

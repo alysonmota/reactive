@@ -1459,7 +1459,6 @@ dependencies = [
  "raw-window-handle",
  "rustix",
  "serde_json",
- "smallvec",
  "stats_alloc",
  "sycamore-reactive",
  "taffy",

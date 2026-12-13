@@ -1,7 +1,7 @@
 use super::*;
 use std::rc::Weak;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct OwnerHandle {
     pub(super) runtime: u64,
     pub(super) key: Key,
@@ -9,6 +9,13 @@ pub struct OwnerHandle {
 }
 #[derive(Clone)]
 pub struct WeakRuntime(Weak<Inner>);
+impl std::fmt::Debug for WeakRuntime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WeakRuntime")
+            .field("available", &(self.0.strong_count() != 0))
+            .finish()
+    }
+}
 impl WeakRuntime {
     pub fn upgrade(&self) -> Option<Runtime> {
         self.0.upgrade().map(Runtime)
