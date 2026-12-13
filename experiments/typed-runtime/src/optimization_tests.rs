@@ -3,11 +3,8 @@ use production_support::{effect, flush, forge, memo, pair, revisions, signal};
 
 #[test]
 fn ascent_equal_chain_skips_callbacks_and_resumes_remaining_sources() {
-    for mode in [
-        EvaluationStrategy::FullFrames,
-        EvaluationStrategy::DemandDriven,
-    ] {
-        let r = Runtime::with_evaluation_strategy(mode);
+    {
+        let r = Runtime::new();
         let o = r.create_root().unwrap();
         let input = signal(&r, o, 0_u64);
         let other = signal(&r, o, 10_u64);
@@ -52,7 +49,6 @@ fn ascent_equal_chain_skips_callbacks_and_resumes_remaining_sources() {
         flush(&r);
         assert_eq!(output.get(), 42);
         assert_eq!(calls.get(), 48);
-        assert!(r.0.frames.borrow().is_empty());
         assert!(r.0.fused_frames.borrow().is_empty());
         r.verify_invariants().unwrap();
         r.shutdown().unwrap();
@@ -61,11 +57,8 @@ fn ascent_equal_chain_skips_callbacks_and_resumes_remaining_sources() {
 
 #[test]
 fn ascent_equal_source_does_not_clean_a_dirty_reader() {
-    for mode in [
-        EvaluationStrategy::FullFrames,
-        EvaluationStrategy::DemandDriven,
-    ] {
-        let r = Runtime::with_evaluation_strategy(mode);
+    {
+        let r = Runtime::new();
         let o = r.create_root().unwrap();
         let input = signal(&r, o, 0_u64);
         let target = Rc::new(Cell::new(None::<Key>));
@@ -96,12 +89,9 @@ fn ascent_equal_source_does_not_clean_a_dirty_reader() {
 
 #[test]
 fn ascent_revalidates_reader_source_and_overflow_before_cleaning() {
-    for mode in [
-        EvaluationStrategy::FullFrames,
-        EvaluationStrategy::DemandDriven,
-    ] {
+    {
         for fault in 0..3 {
-            let r = Runtime::with_evaluation_strategy(mode);
+            let r = Runtime::new();
             let o = r.create_root().unwrap();
             let input = signal(&r, o, 0_u64);
             let target = Rc::new(Cell::new(None::<Key>));
@@ -148,9 +138,8 @@ fn ascent_revalidates_reader_source_and_overflow_before_cleaning() {
                 } else {
                     Error::InvalidHandle
                 }),
-                "mode={mode:?}, fault={fault}"
+                "fault={fault}"
             );
-            assert!(r.0.frames.borrow().is_empty());
             assert!(r.0.fused_frames.borrow().is_empty());
             assert_eq!(r.0.depth.get(), 0);
             assert_eq!(r.0.reader.get(), None);
@@ -190,18 +179,9 @@ fn ascent_revalidates_reader_source_and_overflow_before_cleaning() {
 }
 
 fn arena(r: &Runtime) -> (usize, *const ()) {
-    assert!(r.0.frames.borrow().is_empty());
     assert!(r.0.fused_frames.borrow().is_empty());
-    match r.0.strategy {
-        EvaluationStrategy::FullFrames => {
-            let f = r.0.frames.borrow();
-            (f.capacity(), f.as_ptr().cast())
-        }
-        EvaluationStrategy::DemandDriven => {
-            let f = r.0.fused_frames.borrow();
-            (f.capacity(), f.as_ptr().cast())
-        }
-    }
+    let f = r.0.fused_frames.borrow();
+    (f.capacity(), f.as_ptr().cast())
 }
 
 #[test]
@@ -486,7 +466,6 @@ fn committed_chain_reuses_iterative_frames_and_respects_logical_depth_limit() {
     for n in 1..4 {
         r.set(s, n).unwrap();
         assert_eq!(r.get(tail), Ok(n + 255));
-        assert!(r.0.frames.borrow().is_empty());
         assert!(r.0.fused_frames.borrow().is_empty());
         assert!(arena(&r).0 >= 256);
         assert_eq!(r.0.depth.get(), 0);
@@ -512,7 +491,6 @@ fn committed_chain_reuses_iterative_frames_and_respects_logical_depth_limit() {
     assert_eq!(CAPS.get(), ALL);
     assert!(!PURE.get());
     assert_eq!(READER_RUNTIME.get(), None);
-    assert!(r.0.frames.borrow().is_empty());
     assert!(r.0.fused_frames.borrow().is_empty());
     r.verify_invariants().unwrap();
 }
@@ -544,7 +522,6 @@ fn nested_session_failure_restores_all_frames_and_keeps_original_failure() {
         assert_eq!(r.0.pending_owner.get(), None);
         assert_eq!(r.0.reader.get(), None);
         assert_eq!(CAPS.get(), ALL);
-        assert!(r.0.frames.borrow().is_empty());
         assert!(r.0.fused_frames.borrow().is_empty());
         assert_eq!(
             r.first_failure().as_deref(),
@@ -613,11 +590,8 @@ fn only_std_primitive_comparators_are_trusted() {
 
 #[test]
 fn primitive_and_user_comparators_publish_identically() {
-    for mode in [
-        EvaluationStrategy::FullFrames,
-        EvaluationStrategy::DemandDriven,
-    ] {
-        let r = Runtime::with_evaluation_strategy(mode);
+    {
+        let r = Runtime::new();
         let o = r.create_root().unwrap();
         let input = signal(&r, o, 0_u64);
         // Same computation; `trusted` takes the one-kernel path, `user` the

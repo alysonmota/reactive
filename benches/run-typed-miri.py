@@ -38,9 +38,6 @@ def main():
     # forwarded. Check actual seed progress, not merely the requested range.
     flags='-Zmiri-env-forward=TYPED_MODEL_SEED_START -Zmiri-env-forward=TYPED_MODEL_SEED_END'
     if a.case=='model':env['MIRIFLAGS']=flags
-    if 'TYPED_EVALUATION' in env:
-        assert env['TYPED_EVALUATION'] in ['full','topological']
-        env['MIRIFLAGS']=(env.get('MIRIFLAGS','')+' -Zmiri-env-forward=TYPED_EVALUATION').strip()
     env['TYPED_MODEL_SEED_START']=str(a.seed_start);env['TYPED_MODEL_SEED_END']=str(a.seed_end)
     command=['taskset','-c',str(a.cpu),'cargo','+nightly-2026-08-29','miri','test','--locked','--profile','fast-dev','-p','typed-runtime-prototype','--all-features']+CASES[a.case]
     before=hashes();start=time.monotonic()
@@ -55,7 +52,7 @@ def main():
     text=(directory/'stdout.log').read_text();unchanged=before==hashes()
     actual=[int(n) for n in re.findall(r'model seed (\d+)/32: 1000 operations',text)]
     if code==0 and a.case=='model' and actual!=list(range(a.seed_start,a.seed_end+1)):code=126
-    result={'label':a.label,'case':a.case,'evaluation':env.get('TYPED_EVALUATION','full'),'command':command,'cpu':a.cpu,'seed_range':[a.seed_start,a.seed_end] if a.case=='model' else None,'observed_seeds':actual,'timeout_seconds':a.timeout,'elapsed_seconds':time.monotonic()-start,'exit_code':code,'timed_out':timed_out,'sources_unchanged':unchanged,'source_sha256':before,'miriflags':env.get('MIRIFLAGS'),'stdout':text}
+    result={'label':a.label,'case':a.case,'command':command,'cpu':a.cpu,'seed_range':[a.seed_start,a.seed_end] if a.case=='model' else None,'observed_seeds':actual,'timeout_seconds':a.timeout,'elapsed_seconds':time.monotonic()-start,'exit_code':code,'timed_out':timed_out,'sources_unchanged':unchanged,'source_sha256':before,'miriflags':env.get('MIRIFLAGS'),'stdout':text}
     (LOG/(a.label+'.json')).write_text(json.dumps(result,indent=2)+'\n')
     print(f'{a.label}: exit={code}, unchanged={unchanged}, elapsed={result["elapsed_seconds"]:.1f}s',flush=True)
     raise SystemExit(code if unchanged else 125)

@@ -1,12 +1,8 @@
 use super::*;
 use crate::production_support::{effect, flush, memo, signal};
 
-const MODES: [EvaluationStrategy; 2] = [
-    EvaluationStrategy::FullFrames,
-    EvaluationStrategy::DemandDriven,
-];
-fn runtime(mode: EvaluationStrategy) -> (Runtime, OwnerHandle) {
-    let r = Runtime::with_evaluation_strategy(mode);
+fn runtime() -> (Runtime, OwnerHandle) {
+    let r = Runtime::new();
     let o = r.create_root().unwrap();
     (r, o)
 }
@@ -25,8 +21,8 @@ fn round(r: &Runtime) -> TopologyPlan {
 
 #[test]
 fn round_shares_marks_and_orders_dependencies_before_two_effect_roots() {
-    for mode in MODES {
-        let (r, o) = runtime(mode);
+    {
+        let (r, o) = runtime();
         let s = signal(&r, o, 0);
         let a = memo(&r, o, move |r| Ok(r.get(s)? + 1));
         let b = memo(&r, o, move |r| Ok(r.get(s)? + 2));
@@ -64,8 +60,8 @@ fn round_shares_marks_and_orders_dependencies_before_two_effect_roots() {
 
 #[test]
 fn conservative_plan_can_include_abandoned_branch_without_executing_it() {
-    for mode in MODES {
-        let (r, o) = runtime(mode);
+    {
+        let (r, o) = runtime();
         let select = signal(&r, o, true);
         let s = signal(&r, o, 0);
         let forbidden = Rc::new(Cell::new(false));
@@ -100,8 +96,8 @@ fn conservative_plan_can_include_abandoned_branch_without_executing_it() {
 
 #[test]
 fn nested_reads_have_independent_buffers_and_preserve_outer_plan() {
-    for mode in MODES {
-        let (r, o) = runtime(mode);
+    {
+        let (r, o) = runtime();
         let switch = signal(&r, o, false);
         let source = signal(&r, o, 1);
         let old = memo(&r, o, move |r| r.get(source));
@@ -152,7 +148,7 @@ fn nested_reads_have_independent_buffers_and_preserve_outer_plan() {
 
 #[test]
 fn plan_cycle_is_metadata_not_a_runtime_failure_or_execution_decision() {
-    let (r, o) = runtime(EvaluationStrategy::FullFrames);
+    let (r, o) = runtime();
     let s = signal(&r, o, 0);
     let a = memo(&r, o, move |r| r.get(s));
     let b = memo(&r, o, move |r| r.get(a));
@@ -189,7 +185,7 @@ fn plan_cycle_is_metadata_not_a_runtime_failure_or_execution_decision() {
 
 #[test]
 fn buffers_reuse_marks_and_stale_generations_never_match_a_plan() {
-    let (r, o) = runtime(EvaluationStrategy::FullFrames);
+    let (r, o) = runtime();
     let s = signal(&r, o, 0);
     let m = memo(&r, o, move |r| r.get(s));
     r.get(m).unwrap();
@@ -226,8 +222,8 @@ fn buffers_reuse_marks_and_stale_generations_never_match_a_plan() {
 
 #[test]
 fn panic_closes_nested_sessions_without_overwriting_outer_context() {
-    for mode in MODES {
-        let (r, o) = runtime(mode);
+    {
+        let (r, o) = runtime();
         let bad = memo::<u64>(&r, o, |_| panic!("shadow unwind"));
         effect(&r, o, move |r| {
             r.get(bad)?;
@@ -252,7 +248,7 @@ fn panic_closes_nested_sessions_without_overwriting_outer_context() {
 
 #[test]
 fn bounded_history_disabled_capture_and_id_exhaustion_are_non_semantic() {
-    let (r, o) = runtime(EvaluationStrategy::FullFrames);
+    let (r, o) = runtime();
     let s = signal(&r, o, 0);
     let m = memo(&r, o, move |r| r.get(s));
     r.get(m).unwrap();
@@ -279,7 +275,7 @@ fn bounded_history_disabled_capture_and_id_exhaustion_are_non_semantic() {
 
 #[test]
 fn diagnostic_dfs_is_iterative_beyond_the_evaluator_depth_limit() {
-    let (r, o) = runtime(EvaluationStrategy::FullFrames);
+    let (r, o) = runtime();
     let s = signal(&r, o, 0_u64);
     let mut tail = memo(&r, o, move |r| r.get(s));
     r.get(tail).unwrap();
@@ -305,10 +301,10 @@ fn diagnostic_dfs_is_iterative_beyond_the_evaluator_depth_limit() {
 
 #[test]
 fn enabling_shadow_plans_does_not_change_work_traces_or_budgets() {
-    for mode in MODES {
+    {
         let mut outcomes = Vec::new();
         for enabled in [false, true] {
-            let (r, o) = runtime(mode);
+            let (r, o) = runtime();
             let source = signal(&r, o, 0);
             let memo = memo(&r, o, move |r| Ok(r.get(source)? / 2));
             let log = Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -353,7 +349,7 @@ fn plan_reads_only_metadata_and_trace_classifies_revisits_without_enforcing_orde
             panic!("planner must not clone values");
         }
     }
-    let (r, o) = runtime(EvaluationStrategy::FullFrames);
+    let (r, o) = runtime();
     let s = r.with_owner(o, |r| r.signal(Value(0))).unwrap();
     let m = memo(&r, o, move |r| r.with(s, |v| v.0));
     r.get(m).unwrap();

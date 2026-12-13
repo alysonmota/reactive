@@ -5,7 +5,7 @@ use std::{
     cell::{Cell, RefCell},
     panic::{AssertUnwindSafe, catch_unwind},
 };
-use typed_runtime_prototype::{Error, EvaluationStrategy, Runtime, TraceRelation};
+use typed_runtime_prototype::{Error, Runtime, TraceRelation};
 
 thread_local! {
     static TARGET: RefCell<Option<Runtime>> = const { RefCell::new(None) };
@@ -49,16 +49,12 @@ unsafe impl GlobalAlloc for Allocator {
 }
 #[global_allocator]
 static ALLOCATOR: Allocator = Allocator;
-const MODES: [EvaluationStrategy; 2] = [
-    EvaluationStrategy::FullFrames,
-    EvaluationStrategy::DemandDriven,
-];
 
 #[test]
 fn shadow_plan_growth_rejects_allocator_reentry_in_normal_build() {
-    for mode in MODES {
+    {
         for operation in 0..2 {
-            let r = Runtime::with_evaluation_strategy(mode);
+            let r = Runtime::new();
             let root = r.create_root().unwrap();
             let source = r
                 .with_owner(root, |r| {
@@ -83,7 +79,7 @@ fn shadow_plan_growth_rejects_allocator_reentry_in_normal_build() {
             ARMED.set(Some(operation));
             r.flush().unwrap();
             ARMED.set(None);
-            assert!(REJECTED.get(), "{mode:?} alloc operation {operation}");
+            assert!(REJECTED.get(), "alloc operation {operation}");
             let snap = r.topology_snapshot().unwrap();
             assert_eq!(snap.sessions.len(), 1);
             assert!(
@@ -102,8 +98,8 @@ fn shadow_plan_growth_rejects_allocator_reentry_in_normal_build() {
 
 #[test]
 fn active_callbacks_cannot_toggle_or_observe_shadow_sessions() {
-    for mode in MODES {
-        let r = Runtime::with_evaluation_strategy(mode);
+    {
+        let r = Runtime::new();
         let root = r.create_root().unwrap();
         r.set_topology_diagnostics(true).unwrap();
         r.with_owner(root, |r| {

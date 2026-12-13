@@ -1,16 +1,11 @@
 use super::*;
 use crate::production_support::{effect, memo, signal};
 
-const MODES: [EvaluationStrategy; 2] = [
-    EvaluationStrategy::FullFrames,
-    EvaluationStrategy::DemandDriven,
-];
-
 #[test]
-fn callback_slot_reuse_is_checked_on_success_error_and_unwind_in_both_modes() {
-    for mode in MODES {
+fn callback_slot_reuse_is_checked_on_success_error_and_unwind() {
+    {
         for outcome in 0..3 {
-            let r = Runtime::with_evaluation_strategy(mode);
+            let r = Runtime::new();
             let old = r.create_root().unwrap();
             let survivor = r.create_root().unwrap();
             let slot = Rc::new(Cell::new(None));
@@ -49,7 +44,6 @@ fn callback_slot_reuse_is_checked_on_success_error_and_unwind_in_both_modes() {
             assert_eq!(r.0.reader.get(), None);
             assert_eq!(r.0.owner.get(), None);
             assert_eq!(r.0.pending_owner.get(), None);
-            assert!(r.0.frames.borrow().is_empty());
             assert!(r.0.fused_frames.borrow().is_empty());
             assert_eq!(CAPS.get(), ALL);
             assert!(!PURE.get());
@@ -61,9 +55,9 @@ fn callback_slot_reuse_is_checked_on_success_error_and_unwind_in_both_modes() {
 }
 
 #[test]
-fn provisional_source_disposal_and_type_reuse_preserve_the_new_slot_in_both_modes() {
-    for mode in MODES {
-        let r = Runtime::with_evaluation_strategy(mode);
+fn provisional_source_disposal_and_type_reuse_preserve_the_new_slot() {
+    {
+        let r = Runtime::new();
         let old = r.create_root().unwrap();
         let survivor = r.create_root().unwrap();
         let s = signal(&r, old, 1_u64);
@@ -94,9 +88,9 @@ fn provisional_source_disposal_and_type_reuse_preserve_the_new_slot_in_both_mode
 }
 
 #[test]
-fn suspended_reader_generation_is_revalidated_after_a_callback_in_both_modes() {
-    for mode in MODES {
-        let r = Runtime::with_evaluation_strategy(mode);
+fn suspended_reader_generation_is_revalidated_after_a_callback() {
+    {
+        let r = Runtime::new();
         let o = r.create_root().unwrap();
         let s = signal(&r, o, 0);
         let parent = Rc::new(Cell::new(None::<Key>));

@@ -159,7 +159,7 @@ impl Engine for Typed {
     type Memo = typed_runtime_prototype::Handle<u64>;
     type View<'a> = RuntimeView<'a, typed_runtime_prototype::Runtime>;
     fn new() -> Self {
-        let runtime = contracts::evaluation_strategy::runtime();
+        let runtime = typed_runtime_prototype::Runtime::new();
         let owner = Some(runtime.create_root().unwrap());
         Self { runtime, owner }
     }

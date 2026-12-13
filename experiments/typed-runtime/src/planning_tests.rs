@@ -1,12 +1,8 @@
 use super::*;
 use production_support::{effect, flush, memo, signal};
 
-const STRATEGIES: [EvaluationStrategy; 2] = [
-    EvaluationStrategy::FullFrames,
-    EvaluationStrategy::DemandDriven,
-];
-fn runtime(strategy: EvaluationStrategy) -> (Runtime, OwnerHandle) {
-    let r = Runtime::with_evaluation_strategy(strategy);
+fn runtime() -> (Runtime, OwnerHandle) {
+    let r = Runtime::new();
     let o = r.create_root().unwrap();
     (r, o)
 }
@@ -15,7 +11,6 @@ fn restored(r: &Runtime) {
     assert_eq!(r.0.reader.get(), None);
     assert_eq!(r.0.owner.get(), None);
     assert_eq!(r.0.pending_owner.get(), None);
-    assert!(r.0.frames.borrow().is_empty());
     assert!(r.0.fused_frames.borrow().is_empty());
     assert_eq!(CAPS.get(), ALL);
     assert!(!PURE.get());
@@ -25,14 +20,14 @@ fn restored(r: &Runtime) {
 
 #[test]
 fn changed_prefix_never_plans_abandoned_suffix_or_unobserved_memos() {
-    for strategy in STRATEGIES {
-        let (r, o) = runtime(strategy);
+    {
+        let (r, o) = runtime();
         let switch = signal(&r, o, true);
         let source = signal(&r, o, 0);
         let forbidden = Rc::new(Cell::new(false));
         let f = forbidden.clone();
         let abandoned = memo(&r, o, move |r| {
-            assert!(!f.get(), "abandoned source evaluated: {strategy:?}");
+            assert!(!f.get(), "abandoned source evaluated");
             r.get(source)
         });
         let unobserved = Rc::new(Cell::new(0));
@@ -61,8 +56,8 @@ fn changed_prefix_never_plans_abandoned_suffix_or_unobserved_memos() {
 #[test]
 fn frontier_preserves_postorder_equality_cut_and_effect_order() {
     let mut traces = Vec::new();
-    for strategy in STRATEGIES {
-        let (r, o) = runtime(strategy);
+    {
+        let (r, o) = runtime();
         let s = signal(&r, o, 0);
         let log = Rc::new(std::cell::RefCell::new(Vec::new()));
         let l = log.clone();
@@ -103,13 +98,40 @@ fn frontier_preserves_postorder_equality_cut_and_effect_order() {
         restored(&r);
         traces.push(log.borrow().clone());
     }
-    assert_eq!(traces[0], traces[1]);
+    let expected: &[(&str, i32)] = &[
+        ("left", 0),
+        ("right", 0),
+        ("join", 1),
+        ("first", 1),
+        ("second", 1),
+        ("left", 1),
+        ("right", 1),
+        ("join", 2),
+        ("first", 2),
+        ("second", 2),
+        ("left", 2),
+        ("right", 2),
+        ("join", 4),
+        ("first", 4),
+        ("second", 4),
+        ("left", 3),
+        ("right", 3),
+        ("join", 5),
+        ("first", 5),
+        ("second", 5),
+        ("left", 4),
+        ("right", 4),
+        ("join", 7),
+        ("first", 7),
+        ("second", 7),
+    ];
+    assert_eq!(traces[0], expected);
 }
 
 #[test]
 fn callback_reads_restore_effect_permissions_owner_and_tracking() {
-    for strategy in STRATEGIES {
-        let (r, o) = runtime(strategy);
+    {
+        let (r, o) = runtime();
         let source = signal(&r, o, 0);
         let calls = Rc::new(Cell::new(0));
         let c = calls.clone();
@@ -142,8 +164,8 @@ fn callback_reads_restore_effect_permissions_owner_and_tracking() {
 
 #[test]
 fn checking_an_active_node_reports_the_same_cycle_path() {
-    for strategy in STRATEGIES {
-        let (r, o) = runtime(strategy);
+    {
+        let (r, o) = runtime();
         let link = Rc::new(Cell::new(None));
         let l = link.clone();
         let node: Handle<u64> = memo(&r, o, move |r| r.get(l.get().unwrap()));

@@ -20,17 +20,14 @@ mod audit_tests;
 mod conformance;
 #[cfg(feature = "diagnostics")]
 mod diagnostics;
-mod evaluation;
-mod fused;
-mod planning;
-#[cfg(test)]
-mod planning_tests;
-pub use planning::EvaluationStrategy;
 mod failures;
+mod fused;
 mod notification;
 #[cfg(test)]
 mod optimization_tests;
 mod ownership;
+#[cfg(test)]
+mod planning_tests;
 #[cfg(test)]
 mod production_ports;
 #[cfg(test)]
@@ -326,9 +323,7 @@ struct Inner {
     flushing: Cell<bool>,
     owner: Cell<Option<Key>>,
     pending_owner: Cell<Option<ownership::PendingOwner>>,
-    frames: std::cell::RefCell<Vec<evaluation::Frame>>,
     fused_frames: std::cell::RefCell<Vec<fused::Frame>>,
-    strategy: EvaluationStrategy,
     #[cfg(feature = "topology-diagnostics")]
     topology_enabled: Cell<bool>,
     #[cfg(feature = "topology-diagnostics")]
@@ -379,18 +374,6 @@ impl Default for Runtime {
 }
 impl Runtime {
     pub fn new() -> Self {
-        #[cfg(test)]
-        if let Ok(mode) = std::env::var("TYPED_EVALUATION") {
-            return Self::with_evaluation_strategy(match mode.as_str() {
-                "full" => EvaluationStrategy::FullFrames,
-                "topological" => EvaluationStrategy::DemandDriven,
-                _ => panic!("unknown TYPED_EVALUATION: {mode}"),
-            });
-        }
-        Self::with_evaluation_strategy(EvaluationStrategy::FullFrames)
-    }
-    /// Experimental evaluation policy, fixed for this runtime's lifetime.
-    pub fn with_evaluation_strategy(strategy: EvaluationStrategy) -> Self {
         let id = allocate_identity(&NEXT_RUNTIME).expect("runtime identity exhausted");
         Self(Rc::new(Inner {
             kernel_active: Cell::new(false),
@@ -421,9 +404,7 @@ impl Runtime {
             flushing: Cell::new(false),
             owner: Cell::new(None),
             pending_owner: Cell::new(None),
-            frames: Default::default(),
             fused_frames: Default::default(),
-            strategy,
             #[cfg(feature = "topology-diagnostics")]
             topology_enabled: Cell::new(false),
             #[cfg(feature = "topology-diagnostics")]
@@ -907,16 +888,10 @@ impl Runtime {
     fn update(&self, key: Key) -> Result<()> {
         #[cfg(feature = "topology-diagnostics")]
         let _topology = topology::begin_read(self, key);
-        match self.0.strategy {
-            EvaluationStrategy::FullFrames => evaluation::update(self, key),
-            EvaluationStrategy::DemandDriven => fused::update(self, key),
-        }
+        fused::update(self, key)
     }
-    fn reconcile(&self, key: Key) -> Result<()> {
-        self.reconcile_with(key, false).map(|_| ())
-    }
-    /// Reconciles only a still-live node, in ONE graph kernel. Equivalent to a
-    /// separate liveness kernel followed by `reconcile`: no user code intervenes.
+    /// Reconciles only a still-live node, in ONE graph kernel: the liveness check
+    /// and the reconciliation have no user code between them.
     fn reconcile_live(&self, key: Key) -> Result<()> {
         self.reconcile_with(key, true).map(|_| ())
     }

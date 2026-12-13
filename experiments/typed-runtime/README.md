@@ -5,27 +5,16 @@ dev-dependency** da biblioteca principal. Não altera sua API ou código em src/
 
 ## Implementado
 
-### Experimentos de avaliação selecionáveis
+### Avaliação
 
-O default continua `FullFrames`. `DemandDriven` é opt-in, sem alterar
-o scheduler de effects nem tornar propagação eager:
+A avaliação é demand-driven: frames compactos, contexto por sessão e o avanço
+da fronteira topológica fundido até o próximo callback. Preserva lazy/equality
+cut e revalida depois de callbacks. Não há lista especulativa executando todas
+as fontes antigas, nem seleção de estratégia.
 
-```rust
-use typed_runtime_prototype::{EvaluationStrategy, Runtime};
-let runtime = Runtime::with_evaluation_strategy(EvaluationStrategy::DemandDriven);
-```
+Resultados e limites históricos: `../../benches/LOGICAL-PREPARE.md`.
 
-DemandDriven usa frames de 32 B (em 64 bits), contexto por sessão e funde
-o avanço da fronteira topológica até o próximo callback. Preserva lazy/equality
-cut e revalida depois de callbacks. Não há lista
-especulativa executando todas as fontes antigas. Política fixa por Runtime.
-
-Fixtures/host tests selecionam via `TYPED_EVALUATION=full|topological`;
-o runtime normal não lê essa variável. Testes unitários cfg(test) a encaminham
-ao construtor explicitamente para repetir a mesma suíte nos dois modos.
-Resultados e limites atuais: `../../benches/LOGICAL-PREPARE.md`.
-
-Somente esses dois modos permanecem. LightFrames foi removido. Os experimentos SharedPlan, GlobalPlan,
+FullFrames e LightFrames foram removidos. Os experimentos SharedPlan, GlobalPlan,
 LocalPlan (incluindo suas variantes Dirty/Optimized) e OrderedDemand foram
 removidos, junto com storage, ranks, instruções, epochs e hooks de manutenção.
 Os snapshots públicos específicos desses planos também foram retirados da

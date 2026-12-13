@@ -1,5 +1,6 @@
-//! Experimental compact frames and fused callback-free kernels. The default
-//! FullFrames evaluator remains an independent control in evaluation.rs.
+//! Demand-driven evaluation: compact frames and fused callback-free kernels.
+//! Only committed-source traversal is flattened: dynamic reads inside user
+//! callbacks may start a nested session.
 use super::*;
 
 pub(super) struct Frame {
@@ -168,7 +169,7 @@ impl Session<'_> {
                 // Disposal tombstones the same ordinal, preserving Key/revision;
                 // backlink repair changes only observer_index. Re-read, never keep
                 // Source or a slice/reference across callbacks. Resolve generation
-                // even for a tombstone here, matching the checked control's error.
+                // even for a tombstone here, so a dead source reports the checked error.
                 let source = *g.cold[key.index as usize]
                     .as_ref()
                     .unwrap()
@@ -307,8 +308,8 @@ impl Session<'_> {
             }
         }
     }
-    // FullFrames' established execution protocol: no per-callback Context
-    // capture/Restore and no additional interpreter beneath the fused tick.
+    // No per-callback Context capture/Restore and no additional interpreter
+    // beneath the fused tick.
     fn execute(&self, key: Key, kind: Kind, prepared: Option<Executable>) -> Result<()> {
         let rt = self.rt;
         let executable = match prepared {

@@ -113,7 +113,6 @@ impl Runtime {
                 queue_capacity_bytes: (g.pending.capacity() + g.current.capacity())
                     * std::mem::size_of::<Key>(),
                 scratch_capacity_bytes: g.marks.capacity() * std::mem::size_of::<(Key, State)>()
-                    + self.0.frames.borrow().capacity() * std::mem::size_of::<evaluation::Frame>()
                     + self.0.fused_frames.borrow().capacity() * std::mem::size_of::<fused::Frame>(),
                 node_size: std::mem::size_of::<Hot>() + std::mem::size_of::<Cold>(),
                 metadata_size: std::mem::size_of::<Hot>(),
