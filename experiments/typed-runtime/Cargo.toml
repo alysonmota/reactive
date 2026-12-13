@@ -8,6 +8,10 @@ publish = false
 diagnostics = []
 verification = []
 topology-diagnostics = ["diagnostics"]
+experimental-inline-reads = ["dep:smallvec"]
+
+[dependencies]
+smallvec = { version = "=1.16.3", optional = true }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

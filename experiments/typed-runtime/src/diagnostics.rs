@@ -35,6 +35,11 @@ pub struct StorageMetrics {
     pub source_slots: usize,
     pub source_tombstones: usize,
     pub read_capacity_bytes: usize,
+    /// Heap bytes only; inline storage is already included in the node size.
+    pub read_heap_capacity_bytes: usize,
+    pub read_inline_capacity_bytes: usize,
+    /// Reads deduplicate by scanning the list, so there is no side table.
+    pub dedup_capacity_entries: usize,
     pub scratch_capacity_bytes: usize,
     pub node_size: usize,
     pub metadata_size: usize,
@@ -125,7 +130,20 @@ impl Runtime {
                 metrics.source_tombstones += c.sources.iter().filter(|s| !s.live).count();
                 metrics.edge_capacity_bytes += c.sources.capacity() * std::mem::size_of::<Source>()
                     + c.observers.capacity() * std::mem::size_of::<Observer>();
-                metrics.read_capacity_bytes += c.reads.capacity() * std::mem::size_of::<Source>();
+                let read_bytes = c.reads.capacity() * std::mem::size_of::<Source>();
+                metrics.read_capacity_bytes += read_bytes;
+                #[cfg(feature = "experimental-inline-reads")]
+                {
+                    metrics.read_inline_capacity_bytes +=
+                        c.reads.inline_size() * std::mem::size_of::<Source>();
+                    if c.reads.spilled() {
+                        metrics.read_heap_capacity_bytes += read_bytes;
+                    }
+                }
+                #[cfg(not(feature = "experimental-inline-reads"))]
+                {
+                    metrics.read_heap_capacity_bytes += read_bytes;
+                }
             }
             Ok(RuntimeDiagnostics {
                 runtime_identity: self.0.id,

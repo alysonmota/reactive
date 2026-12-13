@@ -1960,6 +1960,9 @@ dependencies = [
 [[package]]
 name = "typed-runtime-prototype"
 version = "0.0.0"
+dependencies = [
+ "smallvec",
+]
 
 [[package]]
 name = "unicode-bidi"

@@ -222,6 +222,12 @@ struct Source {
     freshness: u64,
     live: bool,
 }
+/// Dependency lists. Committed sources and in-flight reads swap buffers, so both
+/// share one representation.
+#[cfg(feature = "experimental-inline-reads")]
+type Sources = smallvec::SmallVec<[Source; 2]>;
+#[cfg(not(feature = "experimental-inline-reads"))]
+type Sources = Vec<Source>;
 #[derive(Clone, Copy)]
 struct Observer {
     key: Key,
@@ -230,8 +236,8 @@ struct Observer {
 struct Cold {
     value: NonNull<()>,
     descriptor: Descriptor,
-    sources: Vec<Source>,
-    reads: Vec<Source>,
+    sources: Sources,
+    reads: Sources,
     observers: Vec<Observer>,
     scope_epoch: u64,
     owner: Key,
@@ -631,8 +637,8 @@ impl Runtime {
                     execute: execute::<T>,
                     destroy: destroy::<T>,
                 },
-                sources: Vec::new(),
-                reads: Vec::new(),
+                sources: Sources::new(),
+                reads: Sources::new(),
                 observers: Vec::new(),
                 scope_epoch: 0,
                 owner,
