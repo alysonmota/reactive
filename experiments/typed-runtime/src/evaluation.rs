@@ -118,9 +118,9 @@ impl Session<'_> {
             .context
             .depth
             .checked_add(frames.len() - self.base)
-            .ok_or(Error::Depth)?;
+            .ok_or(Error::DepthLimit)?;
         if depth >= 512 {
-            return Err(Error::Depth);
+            return Err(Error::DepthLimit);
         }
         let kind = h.kind;
         // Sources cannot be effects, so descendants are pure READ frames.
@@ -175,7 +175,7 @@ impl Session<'_> {
                     .unwrap()
                     .sources
                     .get(f.cursor)
-                    .ok_or(Error::Invariant)?;
+                    .ok_or(Error::InvariantViolation("typed graph invariant"))?;
                 if !observe_verified(g, key, source)? {
                     f.cursor += 1;
                 }
@@ -225,7 +225,10 @@ impl Session<'_> {
                 continue 'walk;
             }
             let c = g.cold[key.index as usize].as_mut().unwrap();
-            c.scope_epoch = c.scope_epoch.checked_add(1).ok_or(Error::Exhausted)?;
+            c.scope_epoch = c
+                .scope_epoch
+                .checked_add(1)
+                .ok_or(Error::CounterExhausted)?;
             c.reads.clear();
             c.tracking_prefix = true;
             g.hot[key.index as usize].phase = EvaluationPhase::Cleaning;
@@ -302,7 +305,7 @@ impl Session<'_> {
                 Action::Finished => return Ok(()),
                 Action::Execute(key, kind, prepared) => {
                     self.execute(key, kind, prepared)?;
-                    self.epoch = self.epoch.checked_add(1).ok_or(Error::Exhausted)?;
+                    self.epoch = self.epoch.checked_add(1).ok_or(Error::CounterExhausted)?;
                     completed = true;
                 }
             }
@@ -328,7 +331,7 @@ impl Session<'_> {
                     rt.0.executions
                         .get()
                         .checked_add(1)
-                        .ok_or(Error::Exhausted)?,
+                        .ok_or(Error::CounterExhausted)?,
                 );
             }
             // SAFETY: descriptor/type/allocation resolved after cleanup. No
@@ -400,7 +403,7 @@ fn observe_verified(g: &mut Graph, key: Key, source: Source) -> Result<bool> {
 fn changed(g: &mut Graph, key: Key, revision: u64, previous: u64) -> Result<bool> {
     let h = &mut g.hot[key.index as usize];
     if revision != previous {
-        h.freshness = h.freshness.checked_add(1).ok_or(Error::Exhausted)?;
+        h.freshness = h.freshness.checked_add(1).ok_or(Error::CounterExhausted)?;
         h.state = State::Dirty;
         return Ok(true);
     }

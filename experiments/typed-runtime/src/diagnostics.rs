@@ -56,12 +56,6 @@ pub struct RuntimeDiagnostics {
     pub first_failure: Option<Rc<Error>>,
     pub secondary_failures: Vec<Rc<Error>>,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum QueueMembership {
-    None,
-    Pending,
-    Current(u64),
-}
 #[derive(Clone, Debug)]
 pub struct SourceSnapshot {
     pub source: DiagnosticId,

@@ -13,9 +13,32 @@ pub(super) struct Failures {
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self:?}")
+        let message = match self {
+            Self::InvalidHandle => "invalid or disposed handle",
+            Self::WrongRuntime => "handle belongs to another runtime",
+            Self::TypeMismatch => "node kind or value type does not match the handle",
+            Self::MissingOwner => "node creation requires an explicit owner",
+            Self::OwnerDisposed => "current owner is disposed or disposing",
+            Self::UninitializedValue => "derived value has not been initialized",
+            Self::UpdateConflict => "signal changed during update",
+            Self::WriteForbidden => "writes are forbidden in this callback",
+            Self::MutationForbidden => "structural mutation is forbidden in this callback",
+            Self::Reentrancy => "runtime reentry is forbidden in this context",
+            Self::Cycle => "computation is already being evaluated",
+            Self::DepthLimit => "evaluation or owner depth limit exceeded",
+            Self::CounterExhausted => "monotonic counter exhausted",
+            Self::CallbackFailed(message) => return write!(f, "callback failed: {message}"),
+            Self::InvariantViolation(message) => {
+                return write!(f, "runtime invariant violated: {message}");
+            }
+            Self::Panic => "user callback panicked",
+            Self::Poisoned => "runtime is poisoned; only diagnostics and teardown are available",
+            Self::RuntimeClosed => "runtime has been shut down",
+        };
+        f.write_str(message)
     }
 }
+
 impl std::error::Error for Error {}
 pub(super) fn capability_error(operation: u8) -> Error {
     match (PURE.get(), operation) {
@@ -59,8 +82,8 @@ impl Runtime {
         usize::from(f.first.is_some()) + f.secondary.len()
     }
     pub(super) fn exhausted(&self) -> Error {
-        self.record_failure(Error::Exhausted);
-        Error::Exhausted
+        self.record_failure(Error::CounterExhausted);
+        Error::CounterExhausted
     }
     pub(super) fn next_disposal_depth(&self) -> Result<usize> {
         self.0

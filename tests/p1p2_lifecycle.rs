@@ -69,7 +69,7 @@ fn cleanup_failure_and_panic_drain_all_independent_resources() {
                         if panic {
                             panic!("cleanup");
                         }
-                        return Err(Error::Exhausted);
+                        return Err(Error::CounterExhausted);
                     }
                     Ok(())
                 })
@@ -224,7 +224,7 @@ fn shutdown_inside_effect_detaches_every_root_before_callbacks() {
     let count = calls.clone();
     rt.with_owner(a, |rt| {
         rt.on_cleanup(move |rt| {
-            assert_eq!(rt.get(s), Err(Error::Closed));
+            assert_eq!(rt.get(s), Err(Error::RuntimeClosed));
             count.set(count.get() + 1);
             Ok(())
         })
@@ -233,7 +233,7 @@ fn shutdown_inside_effect_detaches_every_root_before_callbacks() {
     rt.with_owner(a, |rt| {
         rt.effect(|rt| {
             rt.shutdown()?;
-            assert_eq!(rt.create_root(), Err(Error::Closed));
+            assert_eq!(rt.create_root(), Err(Error::RuntimeClosed));
             Ok(())
         })
     })
@@ -266,7 +266,7 @@ fn host_scope_panics_poison_without_notifying_and_restore_context() {
                     rt.effect(|_| Ok(()))?;
                     panic!("owner");
                 }),
-                _ => rt.untrack::<()>(|_| panic!("untrack")),
+                _ => rt.untrack::<Result<(), Error>>(|_| panic!("untrack")),
             }))
             .is_err()
         );

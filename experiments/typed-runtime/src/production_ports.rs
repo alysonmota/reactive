@@ -469,7 +469,7 @@ mod effects {
         });
         let report = flush(&runtime);
         assert_eq!(report.outcome, FlushOutcome::Failed);
-        assert_eq!(report.failure.as_ref(), Some(&RuntimeError::Cycle));
+        assert_eq!(report.failure.as_deref(), Some(&RuntimeError::Cycle));
         assert_eq!(report.callbacks, 1);
         assert_eq!(runtime.status(), RuntimeStatus::Poisoned);
         check_queue(&runtime);

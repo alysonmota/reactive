@@ -110,7 +110,7 @@ pub(super) fn materialize(g: &mut Graph, pending: PendingOwner) -> Result<Key> {
     let parent = c.owner;
     let position = c.scope_position;
     if owner(g, parent)?.children.get(position) != Some(&Child::Deferred(pending.node)) {
-        return Err(Error::Invariant);
+        return Err(Error::InvariantViolation("typed graph invariant"));
     }
     let key = insert_at(g, Some(parent), Some(position))?;
     let c = g.cold[pending.node.index as usize].as_mut().unwrap();
@@ -143,7 +143,7 @@ fn insert_at(g: &mut Graph, parent: Option<Key>, reserved: Option<usize>) -> Res
     let index = if let Some(index) = g.owner_free.pop() {
         index
     } else {
-        let index = u32::try_from(g.owners.len()).map_err(|_| Error::Exhausted)?;
+        let index = u32::try_from(g.owners.len()).map_err(|_| Error::CounterExhausted)?;
         g.owners.push(OwnerSlot {
             generation: 1,
             value: None,
@@ -376,6 +376,12 @@ impl Runtime {
                 .push(callback.1.take().unwrap());
             Ok(())
         })
+    }
+    /// `dispose_owner` that also reports whether the owner was still alive.
+    pub fn try_dispose_owner(&self, h: OwnerHandle) -> Result<DisposeOutcome> {
+        let live = h.runtime == self.0.id && self.graph(|g| owner(g, h.key).is_ok());
+        self.dispose_owner(h)
+            .map(|()| DisposeOutcome::from_live(live))
     }
     pub fn dispose_owner(&self, h: OwnerHandle) -> Result<()> {
         self.boundary(|| self.dispose_owner_inner(h))
@@ -623,7 +629,7 @@ pub(super) fn verify(g: &Graph) -> Result<Vec<bool>> {
     for (position, &root) in g.roots.iter().enumerate() {
         let root = owner(g, root)?;
         if root.parent.is_some() || root.position != position {
-            return Err(Error::Invariant);
+            return Err(Error::InvariantViolation("typed graph invariant"));
         }
     }
     for (i, slot) in g.owners.iter().enumerate() {
@@ -637,10 +643,10 @@ pub(super) fn verify(g: &Graph) -> Result<Vec<bool>> {
                 if p.depth.checked_add(1) != Some(o.depth)
                     || p.children.get(o.position) != Some(&Child::Physical(key))
                 {
-                    return Err(Error::Invariant);
+                    return Err(Error::InvariantViolation("typed graph invariant"));
                 }
             } else if g.roots.get(o.position) != Some(&key) {
-                return Err(Error::Invariant);
+                return Err(Error::InvariantViolation("typed graph invariant"));
             }
             for (position, &child) in o.children.iter().enumerate() {
                 match child {
@@ -648,16 +654,16 @@ pub(super) fn verify(g: &Graph) -> Result<Vec<bool>> {
                         if owner(g, child)?.parent != Some(key)
                             || owner(g, child)?.position != position
                         {
-                            return Err(Error::Invariant);
+                            return Err(Error::InvariantViolation("typed graph invariant"));
                         }
                     }
                     Child::Deferred(child) => {
                         header(g, child)?;
                         let c = g.cold[child.index as usize]
                             .as_ref()
-                            .ok_or(Error::Invariant)?;
+                            .ok_or(Error::InvariantViolation("typed graph invariant"))?;
                         if c.owner != key || !c.scope_deferred || c.scope_position != position {
-                            return Err(Error::Invariant);
+                            return Err(Error::InvariantViolation("typed graph invariant"));
                         }
                     }
                 }
@@ -667,11 +673,11 @@ pub(super) fn verify(g: &Graph) -> Result<Vec<bool>> {
                 if nodes[node.index as usize]
                     || g.cold[node.index as usize]
                         .as_ref()
-                        .ok_or(Error::Invariant)?
+                        .ok_or(Error::InvariantViolation("typed graph invariant"))?
                         .owner
                         != key
                 {
-                    return Err(Error::Invariant);
+                    return Err(Error::InvariantViolation("typed graph invariant"));
                 }
                 nodes[node.index as usize] = true;
             }

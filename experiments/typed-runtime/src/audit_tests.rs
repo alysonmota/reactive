@@ -157,8 +157,8 @@ fn fault_injected_stale_memo_read_and_clean_source_overflow_do_not_publish() {
         h.state = State::Check;
         h.freshness = u64::MAX;
     });
-    assert_eq!(r.get(m), Err(Error::Exhausted));
-    assert_eq!(r.first_failure().as_deref(), Some(&Error::Exhausted));
+    assert_eq!(r.get(m), Err(Error::CounterExhausted));
+    assert_eq!(r.first_failure().as_deref(), Some(&Error::CounterExhausted));
     r.verify_invariants().unwrap();
 }
 
@@ -204,7 +204,7 @@ fn memo_revision_overflow_keeps_current_slot_and_drops_only_candidate() {
     let before = inspect();
     r.set(source, 2).unwrap();
     r.graph(|g| header_mut(g, m.key).unwrap().revision = u64::MAX);
-    assert_eq!(r.with(m, |v| v.0), Err(Error::Exhausted));
+    assert_eq!(r.with(m, |v| v.0), Err(Error::CounterExhausted));
     assert_eq!(inspect(), before);
     assert_eq!(&*drops.borrow(), &[2]);
     assert_eq!(r.graph(|g| header(g, m.key).unwrap().revision), u64::MAX);
@@ -337,7 +337,7 @@ fn identity_exhaustion_and_parallel_allocation_never_wrap() {
     let counter = AtomicU64::new(u64::MAX - 1);
     assert_eq!(allocate_identity(&counter), Ok(u64::MAX - 1));
     for _ in 0..2 {
-        assert_eq!(allocate_identity(&counter), Err(Error::Exhausted));
+        assert_eq!(allocate_identity(&counter), Err(Error::CounterExhausted));
     }
     assert_eq!(counter.load(Ordering::Relaxed), u64::MAX);
     let c = std::sync::Arc::new(AtomicU64::new(1));
@@ -418,9 +418,10 @@ fn scope_error_and_panic_restore_every_context_field() {
     .unwrap();
     assert_eq!(r.current_owner(), Ok(None));
     assert!(
-        catch_unwind(AssertUnwindSafe(
-            || r.with_owner(o, |r| r.batch(|r| r.untrack::<()>(|_| panic!("nested"))))
-        ))
+        catch_unwind(AssertUnwindSafe(|| r.with_owner(o, |r| r.batch(|r| {
+            r.untrack::<()>(|_| panic!("nested"));
+            Ok(())
+        }))))
         .is_err()
     );
     assert_eq!(
@@ -492,7 +493,7 @@ fn clean_fast_path_depth_limit_and_all_active_phases() {
     let (r, o) = pair();
     let m = memo(&r, o, |_| Ok(1));
     r.0.depth.set(512);
-    assert_eq!(r.get(m), Err(Error::Depth));
+    assert_eq!(r.get(m), Err(Error::DepthLimit));
     assert_eq!(
         r.graph(|g| header(g, m.key).unwrap().phase),
         EvaluationPhase::Idle
@@ -536,7 +537,7 @@ fn overflow_order_and_equal_write_at_max_revision() {
     assert_eq!(r.status(), RuntimeStatus::Healthy);
     let m = memo(&r, o, move |r| r.get(s));
     r.graph(|g| g.cold[m.key.index as usize].as_mut().unwrap().scope_epoch = u64::MAX);
-    assert_eq!(r.get(m), Err(Error::Exhausted));
+    assert_eq!(r.get(m), Err(Error::CounterExhausted));
     assert_eq!(r.owner_count(), 1);
     r.verify_invariants().unwrap();
     for mode in 0..4 {
@@ -550,7 +551,10 @@ fn overflow_order_and_equal_write_at_max_revision() {
         };
         match mode {
             0 => {
-                assert_eq!(r.with_owner(o, |r| r.signal(1)), Err(Error::Exhausted));
+                assert_eq!(
+                    r.with_owner(o, |r| r.signal(1)),
+                    Err(Error::CounterExhausted)
+                );
                 assert_eq!(r.node_count(), 0);
             }
             1 => assert_eq!(
@@ -558,24 +562,27 @@ fn overflow_order_and_equal_write_at_max_revision() {
                     calls.set(1);
                     Ok(())
                 }),
-                Err(Error::Exhausted)
+                Err(Error::CounterExhausted)
             ),
-            2 => assert_eq!(
-                r.untrack(|_| {
-                    calls.set(1);
-                    Ok(())
-                }),
-                Err(Error::Exhausted)
+            // Infallible, like reactive's: exhaustion records the failure and panics.
+            2 => assert!(
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    r.untrack(|_| calls.set(1))
+                }))
+                .is_err()
             ),
             _ => {
                 effect(&r, o, |_| panic!("no callback"));
                 let report = flush(&r);
-                assert_eq!(report.failure, Some(Error::Exhausted));
+                assert_eq!(
+                    report.failure,
+                    Some(std::rc::Rc::new(Error::CounterExhausted))
+                );
                 assert!(r.has_pending_effects());
             }
         }
         assert_eq!(calls.get(), 0);
-        assert_eq!(r.first_failure().as_deref(), Some(&Error::Exhausted));
+        assert_eq!(r.first_failure().as_deref(), Some(&Error::CounterExhausted));
         r.0.batch.set(0);
         r.0.notification_depth.set(0);
         r.shutdown().unwrap();
@@ -913,7 +920,10 @@ fn failed_and_panicking_flush_preserve_unprocessed_tickets() {
         if !panic {
             let report = result.unwrap().unwrap();
             assert_eq!((report.callbacks, report.processed_effects), (1, 1));
-            assert_eq!(report.failure, Some(Error::CallbackFailed("first")));
+            assert_eq!(
+                report.failure,
+                Some(std::rc::Rc::new(Error::CallbackFailed("first")))
+            );
         }
         assert_eq!(calls.get(), 0);
         assert!(!r.0.flushing.get());
@@ -1060,7 +1070,7 @@ fn observer_overflow_keeps_immediate_write_and_no_false_clean_state() {
     let m = memo(&r, o, move |r| r.get(s));
     r.get(m).unwrap();
     r.graph(|g| header_mut(g, m.key).unwrap().freshness = u64::MAX);
-    assert_eq!(r.set(s, 2), Err(Error::Exhausted));
+    assert_eq!(r.set(s, 2), Err(Error::CounterExhausted));
     assert_eq!(revisions(&r, s), (1, 1));
     assert_eq!(r.status(), RuntimeStatus::Poisoned);
     r.shutdown().unwrap();
@@ -1200,7 +1210,7 @@ fn shutdown_detaches_cross_roots_before_reverse_bfs_cleanups_and_values() {
             r.on_cleanup(move |r| {
                 assert_eq!(r.node_count(), 0);
                 assert_eq!(r.owner_count(), 0);
-                assert_eq!(r.get(source), Err(Error::Closed));
+                assert_eq!(r.get(source), Err(Error::RuntimeClosed));
                 assert!(!r.has_pending_effects());
                 log.borrow_mut().push(n);
                 Ok(())
@@ -1306,7 +1316,7 @@ fn slot_limit_preflight_preserves_sequence_and_releases_inputs_outside_kernel() 
             let _ = &cap;
             false
         })),
-        Err(Error::Exhausted)
+        Err(Error::CounterExhausted)
     ));
     assert_eq!(drops.get(), 2);
     assert_eq!(r.graph(|g| g.sequence), sequence);

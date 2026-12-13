@@ -1,5 +1,5 @@
 use super::*;
-use std::time::Instant;
+use std::{rc::Rc, time::Instant};
 
 #[derive(Clone, Copy, Debug)]
 pub struct FlushOptions {
@@ -23,14 +23,14 @@ pub enum FlushOutcome {
     RoundLimit,
     Failed,
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct FlushReport {
     pub outcome: FlushOutcome,
     pub rounds: usize,
     pub callbacks: usize,
     pub processed_effects: usize,
     pub has_pending_effects: bool,
-    pub failure: Option<Error>,
+    pub failure: Option<Rc<Error>>,
 }
 pub(super) fn enqueue(g: &mut Graph, key: Key) {
     let Ok(h) = header_mut(g, key) else {
@@ -101,12 +101,14 @@ impl Drop for Flush<'_> {
     }
 }
 impl Runtime {
-    pub fn untrack<R>(&self, f: impl FnOnce(&Runtime) -> Result<R>) -> Result<R> {
-        self.boundary(|| self.untrack_inner(f))
+    /// Temporarily suspends only the external reader. Nested lazy memos still
+    /// install their own tracking contexts; capabilities never become broader.
+    pub fn untrack<R>(&self, f: impl FnOnce(&Runtime) -> R) -> R {
+        self.boundary(|| Ok(self.untrack_inner(f)))
+            .expect("untrack boundary")
     }
-    fn untrack_inner<R>(&self, f: impl FnOnce(&Runtime) -> Result<R>) -> Result<R> {
+    fn untrack_inner<R>(&self, f: impl FnOnce(&Runtime) -> R) -> R {
         let mut f = Protected(self, Some(f));
-        self.check(READ)?;
         struct Restore<'a>(&'a Cell<Option<Key>>, Option<Key>);
         impl Drop for Restore<'_> {
             fn drop(&mut self) {
@@ -169,7 +171,7 @@ impl Runtime {
                 break;
             }
             let opened = self.graph(|g| {
-                g.round = g.round.checked_add(1).ok_or(Error::Exhausted)?;
+                g.round = g.round.checked_add(1).ok_or(Error::CounterExhausted)?;
                 #[cfg(feature = "diagnostics")]
                 {
                     g.work.rounds = g.work.rounds.saturating_add(1);
@@ -195,7 +197,7 @@ impl Runtime {
             let count = match opened {
                 Ok(n) => n,
                 Err(e) => {
-                    report.failure = Some(e);
+                    report.failure = Some(Rc::new(e));
                     break;
                 }
             };
@@ -216,7 +218,7 @@ impl Runtime {
                 let result = self.update(key);
                 report.callbacks += self.0.executions.get() - before;
                 if let Err(e) = result {
-                    report.failure = Some(e);
+                    report.failure = Some(Rc::new(e));
                     break;
                 }
                 self.graph(|g| {
@@ -236,9 +238,9 @@ impl Runtime {
                 assert_eq!(g.current_live, 0);
             });
         }
-        if report.failure.is_some() {
-            self.record_failure(report.failure.unwrap());
-            report.failure = self.first_failure().as_deref().copied();
+        if let Some(error) = report.failure.as_deref() {
+            self.record_failure(*error);
+            report.failure = self.first_failure();
             report.outcome = FlushOutcome::Failed;
         }
         drop(_flush);

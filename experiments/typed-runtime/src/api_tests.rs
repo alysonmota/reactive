@@ -361,7 +361,10 @@ fn failed_flush_counts_attempted_callback_and_preserves_original_failure() {
         (r.outcome, r.callbacks, r.processed_effects),
         (FlushOutcome::Failed, 1, 1)
     );
-    assert_eq!(r.failure, Some(Error::CallbackFailed("effect")));
+    assert_eq!(
+        r.failure,
+        Some(std::rc::Rc::new(Error::CallbackFailed("effect")))
+    );
     rt.verify_invariants().unwrap();
 }
 #[test]
@@ -391,9 +394,12 @@ fn overflow_preflight_does_not_detach_or_drop_resources() {
             1 => rt.dispose(s),
             _ => rt.shutdown(),
         };
-        assert_eq!(result, Err(Error::Exhausted));
+        assert_eq!(result, Err(Error::CounterExhausted));
         assert_eq!(rt.node_count(), 1);
-        assert_eq!(rt.first_failure().as_deref(), Some(&Error::Exhausted));
+        assert_eq!(
+            rt.first_failure().as_deref(),
+            Some(&Error::CounterExhausted)
+        );
         rt.0.disposal.set(0);
         rt.shutdown().unwrap();
         assert_eq!(rt.node_count(), 0);
@@ -404,8 +410,11 @@ fn revision_overflow_does_not_publish_candidate() {
     let (rt, o) = setup();
     let s = rt.with_owner(o, |rt| rt.signal(1)).unwrap();
     rt.graph(|g| header_mut(g, s.key).unwrap().revision = u64::MAX);
-    assert_eq!(rt.set(s, 2), Err(Error::Exhausted));
-    assert_eq!(rt.first_failure().as_deref(), Some(&Error::Exhausted));
+    assert_eq!(rt.set(s, 2), Err(Error::CounterExhausted));
+    assert_eq!(
+        rt.first_failure().as_deref(),
+        Some(&Error::CounterExhausted)
+    );
     rt.shutdown().unwrap();
 }
 #[cfg(feature = "diagnostics")]

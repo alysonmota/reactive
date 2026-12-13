@@ -134,7 +134,7 @@ fn ascent_revalidates_reader_source_and_overflow_before_cleaning() {
             assert_eq!(
                 r.get(parent),
                 Err(if fault == 2 {
-                    Error::Exhausted
+                    Error::CounterExhausted
                 } else {
                     Error::InvalidHandle
                 }),
@@ -484,7 +484,7 @@ fn committed_chain_reuses_iterative_frames_and_respects_logical_depth_limit() {
         r.get(tail).unwrap();
     }
     r.set(s, 10).unwrap();
-    assert_eq!(r.get(tail), Err(Error::Depth));
+    assert_eq!(r.get(tail), Err(Error::DepthLimit));
     assert_eq!(r.0.depth.get(), 0);
     assert_eq!(r.0.reader.get(), None);
     assert_eq!(r.0.pending_owner.get(), None);

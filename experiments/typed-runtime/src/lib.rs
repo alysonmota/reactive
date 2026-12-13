@@ -46,7 +46,9 @@ pub use topology::{
     TopologyPlan, TopologySessionKind, TopologySnapshot, TopologyTrace, TraceRelation,
 };
 
+/// Errors are explicit and never replace an invalid access with a default value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Error {
     InvalidHandle,
     WrongRuntime,
@@ -67,15 +69,31 @@ pub enum Error {
     CallbackFailed(&'static str),
     Panic,
 }
-#[allow(non_upper_case_globals)]
-impl Error {
-    // Backward-compatible names for the initial research fixtures.
-    pub const Closed: Self = Self::RuntimeClosed;
-    pub const Depth: Self = Self::DepthLimit;
-    pub const Exhausted: Self = Self::CounterExhausted;
-    pub const Invariant: Self = Self::InvariantViolation("typed graph invariant");
-}
 pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisposeOutcome {
+    Disposed,
+    AlreadyDisposed,
+}
+impl DisposeOutcome {
+    fn from_live(live: bool) -> Self {
+        if live {
+            Self::Disposed
+        } else {
+            Self::AlreadyDisposed
+        }
+    }
+}
+
+/// Logical queue membership, not evidence that a value is clean or dirty.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum QueueMembership {
+    #[default]
+    None,
+    Pending,
+    Current(u64),
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Work {
@@ -116,6 +134,11 @@ impl<T> PartialEq for Handle<T> {
     }
 }
 impl<T> Eq for Handle<T> {}
+impl<T> std::hash::Hash for Handle<T> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (self.runtime, self.key.index, self.key.generation).hash(state);
+    }
+}
 
 const READ: u8 = 1;
 const WRITE: u8 = 2;
@@ -344,7 +367,7 @@ static NEXT_RUNTIME: AtomicU64 = AtomicU64::new(1);
 fn allocate_identity(counter: &AtomicU64) -> Result<u64> {
     counter
         .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
-        .map_err(|_| Error::Exhausted)
+        .map_err(|_| Error::CounterExhausted)
 }
 
 fn header(g: &Graph, key: Key) -> Result<&Hot> {
@@ -374,8 +397,11 @@ impl Default for Runtime {
 }
 impl Runtime {
     pub fn new() -> Self {
-        let id = allocate_identity(&NEXT_RUNTIME).expect("runtime identity exhausted");
-        Self(Rc::new(Inner {
+        Self::try_new().expect("runtime identity exhausted")
+    }
+    pub fn try_new() -> Result<Self> {
+        let id = allocate_identity(&NEXT_RUNTIME)?;
+        Ok(Self(Rc::new(Inner {
             kernel_active: Cell::new(false),
             id,
             graph: UnsafeCell::new(Graph {
@@ -418,7 +444,7 @@ impl Runtime {
             failures: Default::default(),
             #[cfg(feature = "diagnostics")]
             diagnostic: Default::default(),
-        }))
+        })))
     }
     /// PRIVATE callback-free kernel. Every callsite must contain no user code,
     /// including Drop, Clone, equality or arbitrary descriptor operations. R
@@ -443,7 +469,7 @@ impl Runtime {
         let g = unsafe { &mut *self.0.graph.get() };
         let result = f(g);
         if g.exhausted && self.0.status.get() == 0 {
-            self.record_failure(Error::Exhausted);
+            self.record_failure(Error::CounterExhausted);
         }
         result
     }
@@ -468,7 +494,7 @@ impl Runtime {
     fn check(&self, operation: u8) -> Result<()> {
         match self.0.status.get() {
             1 => return Err(Error::Poisoned),
-            2 => return Err(Error::Closed),
+            2 => return Err(Error::RuntimeClosed),
             _ => (),
         }
         if CAPS.get() & operation != operation {
@@ -534,7 +560,7 @@ impl Runtime {
             #[cfg(not(test))]
             let limit = u32::MAX as usize;
             if g.free.is_empty() && g.hot.len() >= limit {
-                return Err(Error::Exhausted);
+                return Err(Error::CounterExhausted);
             }
             let index = if let Some(index) = g.free.pop() {
                 index
@@ -686,6 +712,17 @@ impl Runtime {
             }
             Ok(c.value.cast())
         })
+    }
+    /// Checks runtime, generation, life, node kind and stored value type.
+    /// Does not read a value, evaluate a computation or create an edge.
+    pub fn validate<T: 'static>(&self, handle: Handle<T>, kind: Kind) -> Result<()> {
+        self.check(READ)?;
+        self.resolve(handle)?;
+        if self.graph(|g| header(g, handle.key).is_ok_and(|h| h.kind == kind)) {
+            Ok(())
+        } else {
+            Err(Error::TypeMismatch)
+        }
     }
     pub fn get<T: Copy + 'static>(&self, handle: Handle<T>) -> Result<T> {
         self.read_copy(handle, true)
@@ -847,8 +884,8 @@ impl Runtime {
         let revision = self.graph(|g| {
             let h = header(g, handle.key)?;
             Ok((
-                h.revision.checked_add(1).ok_or(Error::Exhausted)?,
-                h.freshness.checked_add(1).ok_or(Error::Exhausted)?,
+                h.revision.checked_add(1).ok_or(Error::CounterExhausted)?,
+                h.freshness.checked_add(1).ok_or(Error::CounterExhausted)?,
             ))
         });
         let revision = match revision {
@@ -1000,11 +1037,11 @@ impl Runtime {
     }
     pub fn flush(&self) -> Result<usize> {
         let report = self.flush_with(Default::default())?;
-        if let Some(error) = report.failure {
-            return Err(error);
+        if let Some(error) = report.failure.as_deref() {
+            return Err(*error);
         }
         if report.outcome != FlushOutcome::Stabilized {
-            return Err(Error::Depth);
+            return Err(Error::DepthLimit);
         }
         Ok(report.callbacks)
     }
@@ -1023,6 +1060,12 @@ impl Runtime {
             self.resolve(handle)?;
             self.dispose_node(handle.key)
         })
+    }
+    /// `dispose` that also reports whether the node was still alive.
+    pub fn try_dispose<T: 'static>(&self, handle: Handle<T>) -> Result<DisposeOutcome> {
+        let live = handle.runtime == self.0.id && self.graph(|g| header(g, handle.key).is_ok());
+        self.dispose(handle)
+            .map(|()| DisposeOutcome::from_live(live))
     }
     pub fn shutdown(&self) -> Result<()> {
         if CAPS.get() & DISPOSE == 0 {
@@ -1054,7 +1097,7 @@ impl Runtime {
         }
         self.graph(|g| {
             if g.hot.len() != g.cold.len() {
-                return Err(Error::Invariant);
+                return Err(Error::InvariantViolation("typed graph invariant"));
             }
             let owned = ownership::verify(g)?;
             let mut tickets = vec![(0usize, 0usize); g.hot.len()];
@@ -1074,7 +1117,7 @@ impl Runtime {
             for (i, h) in g.hot.iter().enumerate() {
                 if !h.alive {
                     if g.cold[i].is_some() {
-                        return Err(Error::Invariant);
+                        return Err(Error::InvariantViolation("typed graph invariant"));
                     }
                     continue;
                 }
@@ -1082,59 +1125,61 @@ impl Runtime {
                     index: i as u32,
                     generation: h.generation,
                 };
-                let c = g.cold[i].as_ref().ok_or(Error::Invariant)?;
+                let c = g.cold[i]
+                    .as_ref()
+                    .ok_or(Error::InvariantViolation("typed graph invariant"))?;
                 if h.phase != EvaluationPhase::Idle {
                     return Err(Error::Reentrancy);
                 }
                 if !owned[i] {
-                    return Err(Error::Invariant);
+                    return Err(Error::InvariantViolation("typed graph invariant"));
                 }
                 if let Some(scope) = c.execution_owner
                     && ownership::owner(g, scope)?.parent_key() != Some(c.owner)
                 {
-                    return Err(Error::Invariant);
+                    return Err(Error::InvariantViolation("typed graph invariant"));
                 }
                 if c.scope_deferred && (c.execution_owner.is_some() || c.scope_epoch == 0) {
-                    return Err(Error::Invariant);
+                    return Err(Error::InvariantViolation("typed graph invariant"));
                 }
                 if h.queue != 0 && h.kind != Kind::Effect {
-                    return Err(Error::Invariant);
+                    return Err(Error::InvariantViolation("typed graph invariant"));
                 }
                 match h.queue {
                     1 => {
                         pending += 1;
                         if tickets[i].0 != 1 {
-                            return Err(Error::Invariant);
+                            return Err(Error::InvariantViolation("typed graph invariant"));
                         }
                     }
                     2 => {
                         current += 1;
                         if tickets[i].1 != 1 {
-                            return Err(Error::Invariant);
+                            return Err(Error::InvariantViolation("typed graph invariant"));
                         }
                     }
                     0 => (),
-                    _ => return Err(Error::Invariant),
+                    _ => return Err(Error::InvariantViolation("typed graph invariant")),
                 }
                 for (index, s) in c.sources.iter().enumerate() {
                     if !s.live {
                         if h.state != State::Dirty || header(g, s.key).is_ok() {
-                            return Err(Error::Invariant);
+                            return Err(Error::InvariantViolation("typed graph invariant"));
                         }
                         continue;
                     }
                     header(g, s.key)?;
                     let o = g.cold[s.key.index as usize]
                         .as_ref()
-                        .ok_or(Error::Invariant)?
+                        .ok_or(Error::InvariantViolation("typed graph invariant"))?
                         .observers
                         .get(s.observer_index)
-                        .ok_or(Error::Invariant)?;
+                        .ok_or(Error::InvariantViolation("typed graph invariant"))?;
                     if o.key != key || o.source_index != index {
-                        return Err(Error::Invariant);
+                        return Err(Error::InvariantViolation("typed graph invariant"));
                     }
                     if source_ids[s.key.index as usize] == i + 1 {
-                        return Err(Error::Invariant);
+                        return Err(Error::InvariantViolation("typed graph invariant"));
                     }
                     source_ids[s.key.index as usize] = i + 1;
                 }
@@ -1142,17 +1187,17 @@ impl Runtime {
                     header(g, o.key)?;
                     let s = g.cold[o.key.index as usize]
                         .as_ref()
-                        .ok_or(Error::Invariant)?
+                        .ok_or(Error::InvariantViolation("typed graph invariant"))?
                         .sources
                         .get(o.source_index)
-                        .ok_or(Error::Invariant)?;
+                        .ok_or(Error::InvariantViolation("typed graph invariant"))?;
                     if !s.live || s.key != key || s.observer_index != index {
-                        return Err(Error::Invariant);
+                        return Err(Error::InvariantViolation("typed graph invariant"));
                     }
                 }
             }
             if pending != g.pending_live || current != g.current_live {
-                return Err(Error::Invariant);
+                return Err(Error::InvariantViolation("typed graph invariant"));
             }
             Ok(())
         })
@@ -1334,7 +1379,7 @@ unsafe fn execute<T: 'static>(ptr: NonNull<()>, rt: &Runtime, key: Key) -> Resul
             }
             let h = &mut g.hot[key.index as usize];
             let Some(revision) = h.revision.checked_add(1) else {
-                return Fast::Failed(Error::Exhausted);
+                return Fast::Failed(Error::CounterExhausted);
             };
             // SAFETY: as in the general publication below.
             let old = unsafe {
@@ -1451,7 +1496,7 @@ unsafe fn execute<T: 'static>(ptr: NonNull<()>, rt: &Runtime, key: Key) -> Resul
     if changed {
         let old = rt.graph(|g| {
             let h = header_mut(g, key)?;
-            let revision = h.revision.checked_add(1).ok_or(Error::Exhausted)?;
+            let revision = h.revision.checked_add(1).ok_or(Error::CounterExhausted)?;
             // SAFETY: the full Key was resolved after equals; no callback or
             // reference to T crosses this kernel. The alternate slot is empty.
             // Preflight overflow BEFORE any publication; retire old T outside

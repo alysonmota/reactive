@@ -11,11 +11,6 @@ pub(super) type Memo<T> = Handle<T>;
 pub(super) type EffectHandle = Handle<()>;
 pub(super) type RuntimeError = Error;
 pub(super) type Result<T, E = Error> = std::result::Result<T, E>;
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum DisposeOutcome {
-    Disposed,
-    AlreadyDisposed,
-}
 pub(super) fn pair() -> (Runtime, OwnerHandle) {
     let r = Runtime::new();
     let o = r.create_root().unwrap();
@@ -117,24 +112,12 @@ pub(super) trait Dispose {
 }
 impl Dispose for OwnerHandle {
     fn dispose(self, r: &Runtime) -> Result<DisposeOutcome> {
-        let live = r.graph(|g| ownership::owner(g, self.key).is_ok());
-        r.dispose_owner(self)?;
-        Ok(if live {
-            DisposeOutcome::Disposed
-        } else {
-            DisposeOutcome::AlreadyDisposed
-        })
+        r.try_dispose_owner(self)
     }
 }
 impl<T: 'static> Dispose for Handle<T> {
     fn dispose(self, r: &Runtime) -> Result<DisposeOutcome> {
-        let live = r.resolve(self).is_ok();
-        r.dispose(self)?;
-        Ok(if live {
-            DisposeOutcome::Disposed
-        } else {
-            DisposeOutcome::AlreadyDisposed
-        })
+        r.try_dispose(self)
     }
 }
 pub(super) fn forge<T, U>(h: Handle<T>) -> Handle<U> {
