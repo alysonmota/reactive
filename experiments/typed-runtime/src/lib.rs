@@ -20,8 +20,8 @@ mod audit_tests;
 mod conformance;
 #[cfg(feature = "diagnostics")]
 mod diagnostics;
+mod evaluation;
 mod failures;
-mod fused;
 mod notification;
 #[cfg(test)]
 mod optimization_tests;
@@ -323,7 +323,7 @@ struct Inner {
     flushing: Cell<bool>,
     owner: Cell<Option<Key>>,
     pending_owner: Cell<Option<ownership::PendingOwner>>,
-    fused_frames: std::cell::RefCell<Vec<fused::Frame>>,
+    frames: std::cell::RefCell<Vec<evaluation::Frame>>,
     #[cfg(feature = "topology-diagnostics")]
     topology_enabled: Cell<bool>,
     #[cfg(feature = "topology-diagnostics")]
@@ -404,7 +404,7 @@ impl Runtime {
             flushing: Cell::new(false),
             owner: Cell::new(None),
             pending_owner: Cell::new(None),
-            fused_frames: Default::default(),
+            frames: Default::default(),
             #[cfg(feature = "topology-diagnostics")]
             topology_enabled: Cell::new(false),
             #[cfg(feature = "topology-diagnostics")]
@@ -888,7 +888,7 @@ impl Runtime {
     fn update(&self, key: Key) -> Result<()> {
         #[cfg(feature = "topology-diagnostics")]
         let _topology = topology::begin_read(self, key);
-        fused::update(self, key)
+        evaluation::update(self, key)
     }
     /// Reconciles only a still-live node, in ONE graph kernel: the liveness check
     /// and the reconciliation have no user code between them.

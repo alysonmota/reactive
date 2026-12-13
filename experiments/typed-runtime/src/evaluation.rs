@@ -68,7 +68,7 @@ struct Executable {
 }
 pub(super) fn update(rt: &Runtime, key: Key) -> Result<()> {
     rt.check(READ)?;
-    let base = rt.graph(|_| rt.0.fused_frames.borrow().len());
+    let base = rt.graph(|_| rt.0.frames.borrow().len());
     let mut session = Session {
         rt,
         base,
@@ -276,7 +276,7 @@ impl Session<'_> {
     }
     fn tick(&mut self, completed: bool) -> Result<Action> {
         self.rt.graph(|g| {
-            let mut frames = self.rt.0.fused_frames.borrow_mut();
+            let mut frames = self.rt.0.frames.borrow_mut();
             if completed {
                 self.context.validation(self.rt);
                 self.pop(g, &mut frames, false);
@@ -292,7 +292,7 @@ impl Session<'_> {
     fn run(&mut self, key: Key) -> Result<()> {
         if !self
             .rt
-            .graph(|g| self.push(g, &mut self.rt.0.fused_frames.borrow_mut(), key, false))?
+            .graph(|g| self.push(g, &mut self.rt.0.frames.borrow_mut(), key, false))?
         {
             return Ok(());
         }
@@ -382,7 +382,7 @@ impl Drop for Session<'_> {
         }
         if !self.finished {
             self.rt.graph(|g| {
-                let mut frames = self.rt.0.fused_frames.borrow_mut();
+                let mut frames = self.rt.0.frames.borrow_mut();
                 while frames.len() > self.base {
                     self.pop(g, &mut frames, false);
                 }

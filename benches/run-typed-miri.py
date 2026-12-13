@@ -12,7 +12,7 @@ import time
 ROOT=Path(__file__).resolve().parent.parent
 LOG=ROOT/'benches/.log'
 CASES={
- 'fused':['fused::tests::'],
+ 'evaluation':['evaluation::tests::'],
  'topology':['topology::tests::'],
  'evaluators':['--','--skip','production_ports::','--skip','individual_source_disposals_keep_indices_release_values_and_reconcile_once','--skip','repeated_create_dispose_without_flush_reuses_slots_and_drops_all_captures','--skip','randomized_reads_writes_branches_flush_and_disposal_match_reference_model'],
  'planning':['planning_tests::'],

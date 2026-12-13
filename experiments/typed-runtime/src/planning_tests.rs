@@ -11,7 +11,7 @@ fn restored(r: &Runtime) {
     assert_eq!(r.0.reader.get(), None);
     assert_eq!(r.0.owner.get(), None);
     assert_eq!(r.0.pending_owner.get(), None);
-    assert!(r.0.fused_frames.borrow().is_empty());
+    assert!(r.0.frames.borrow().is_empty());
     assert_eq!(CAPS.get(), ALL);
     assert!(!PURE.get());
     assert_eq!(READER_RUNTIME.get(), None);

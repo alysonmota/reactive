@@ -49,7 +49,7 @@ fn ascent_equal_chain_skips_callbacks_and_resumes_remaining_sources() {
         flush(&r);
         assert_eq!(output.get(), 42);
         assert_eq!(calls.get(), 48);
-        assert!(r.0.fused_frames.borrow().is_empty());
+        assert!(r.0.frames.borrow().is_empty());
         r.verify_invariants().unwrap();
         r.shutdown().unwrap();
     }
@@ -140,7 +140,7 @@ fn ascent_revalidates_reader_source_and_overflow_before_cleaning() {
                 }),
                 "fault={fault}"
             );
-            assert!(r.0.fused_frames.borrow().is_empty());
+            assert!(r.0.frames.borrow().is_empty());
             assert_eq!(r.0.depth.get(), 0);
             assert_eq!(r.0.reader.get(), None);
             assert_eq!(r.0.owner.get(), None);
@@ -179,8 +179,8 @@ fn ascent_revalidates_reader_source_and_overflow_before_cleaning() {
 }
 
 fn arena(r: &Runtime) -> (usize, *const ()) {
-    assert!(r.0.fused_frames.borrow().is_empty());
-    let f = r.0.fused_frames.borrow();
+    assert!(r.0.frames.borrow().is_empty());
+    let f = r.0.frames.borrow();
     (f.capacity(), f.as_ptr().cast())
 }
 
@@ -466,7 +466,7 @@ fn committed_chain_reuses_iterative_frames_and_respects_logical_depth_limit() {
     for n in 1..4 {
         r.set(s, n).unwrap();
         assert_eq!(r.get(tail), Ok(n + 255));
-        assert!(r.0.fused_frames.borrow().is_empty());
+        assert!(r.0.frames.borrow().is_empty());
         assert!(arena(&r).0 >= 256);
         assert_eq!(r.0.depth.get(), 0);
         assert_eq!(r.0.pending_owner.get(), None);
@@ -491,7 +491,7 @@ fn committed_chain_reuses_iterative_frames_and_respects_logical_depth_limit() {
     assert_eq!(CAPS.get(), ALL);
     assert!(!PURE.get());
     assert_eq!(READER_RUNTIME.get(), None);
-    assert!(r.0.fused_frames.borrow().is_empty());
+    assert!(r.0.frames.borrow().is_empty());
     r.verify_invariants().unwrap();
 }
 
@@ -522,7 +522,7 @@ fn nested_session_failure_restores_all_frames_and_keeps_original_failure() {
         assert_eq!(r.0.pending_owner.get(), None);
         assert_eq!(r.0.reader.get(), None);
         assert_eq!(CAPS.get(), ALL);
-        assert!(r.0.fused_frames.borrow().is_empty());
+        assert!(r.0.frames.borrow().is_empty());
         assert_eq!(
             r.first_failure().as_deref(),
             Some(&if panic {
