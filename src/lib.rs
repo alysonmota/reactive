@@ -309,22 +309,20 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-mod arena;
-mod context;
-mod error;
 mod handle;
-mod node;
 mod runtime;
 
-pub use error::RuntimeError;
 pub use handle::{EffectHandle, Memo, OwnerHandle, Signal};
-pub use node::{EvaluationPhase, QueueMembership, State};
+pub use runtime::{DisposeTarget, Runtime, WeakRuntime};
 #[cfg(feature = "diagnostics")]
-pub use runtime::{
+pub use typed_runtime::{
     CycleFrame, DiagnosticCounters, DiagnosticId, DiagnosticKind, GraphSnapshot, NodeSnapshot,
     RuntimeDiagnostics, SourceSnapshot, StorageMetrics,
 };
-pub use runtime::{
-    DisposeOutcome, DisposeTarget, FlushOptions, FlushOutcome, FlushReport, Runtime, RuntimeStatus,
-    WeakRuntime,
+pub use typed_runtime::{
+    DisposeOutcome, Error as RuntimeError, EvaluationPhase, FlushOptions, FlushOutcome,
+    FlushReport, QueueMembership, RuntimeStatus, State,
 };
+
+#[cfg(test)]
+mod tests;

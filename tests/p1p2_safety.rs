@@ -3,7 +3,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
 };
-use typed_runtime_prototype::Error;
+use typed_runtime::Error;
 mod p1p2_support;
 use p1p2_support::Runtime;
 
@@ -127,7 +127,7 @@ fn compute_panic_restores_captures_before_shutdown() {
     let dropped = Rc::new(Cell::new(0));
     let cap = Capture(dropped.clone());
     let m = rt
-        .memo(move |_| -> typed_runtime_prototype::Result<u64> {
+        .memo(move |_| -> typed_runtime::Result<u64> {
             let _ = &cap;
             panic!("compute");
         })
@@ -166,7 +166,7 @@ fn drop_is_protected_and_value_is_published_first() {
     struct Value {
         id: u32,
         runtime: Runtime,
-        input: typed_runtime_prototype::Handle<u64>,
+        input: typed_runtime::Handle<u64>,
         drops: Rc<Cell<u32>>,
     }
     impl PartialEq for Value {

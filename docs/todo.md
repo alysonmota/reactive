@@ -29,7 +29,8 @@ contíguos de 40 bytes, células tipadas e testes diferenciais/Miri. Owners,
 cleanups, effects mutáveis, duas filas/budgets, batch, hooks e WeakRuntime
 reintegrados e medidos. Gates de promoção P1/P2 continuam abertos: falta paridade
 completa de APIs/erros/diagnósticos e a suíte integral de conformance/modelos.
-O código de produção não foi substituído. Evidência atual:
+O typed runtime passou depois a ser o runtime do projeto, em `typed-runtime/`;
+os itens acima registram o estado daquela etapa. Evidência da época:
 `benches/.log/P1P2-CONTRACTS.md` (os números anteriores são históricos).
 
 ### Refatoração de valores: cópia, clone e empréstimo explícitos

@@ -4,18 +4,19 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace]
-members = ["experiments/typed-runtime"]
+members = ["typed-runtime"]
 default-members = ["."]
 resolver = "3"
 
 [features]
 default = []
-diagnostics = []
-verification = []
-experimental-inline-reads = ["dep:smallvec"]
+diagnostics = ["typed-runtime/diagnostics"]
+verification = ["typed-runtime/verification"]
+experimental-inline-reads = ["typed-runtime/experimental-inline-reads"]
 paint-flash = []
 
 [dependencies]
+typed-runtime = { path = "typed-runtime" }
 wgpu = "0.19"
 pollster = "0.3"
 bytemuck = { version = "1", features = ["derive"] }
@@ -26,7 +27,6 @@ vello_cpu = { version = "0.3", default-features = false, features = [
   "u8_pipeline",
 ] }
 
-smallvec = { version = "=1.16.3", optional = true }
 taffy = { version = "0.15.0", default-features = false, features = [
   "std",
   "flexbox",
@@ -42,7 +42,6 @@ memmap2 = "0.9"
 rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
-typed-runtime-prototype = { path = "experiments/typed-runtime" }
 criterion = "=0.8.2"
 leptos_reactive = "=0.6.15"
 sycamore-reactive = "=0.9.4"

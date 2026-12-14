@@ -26,6 +26,9 @@ alocações steady-state nas chains escalares. Resultados em
 
 ## Executar
 
+O typed runtime em `typed-runtime/` é hoje o motor do `reactive`. Os relatórios
+abaixo que comparam protótipo e produção são anteriores a essa troca.
+
 ### Investigação atual de gargalos
 
 Protótipo arquitetural P1/P2 e laboratório P0:

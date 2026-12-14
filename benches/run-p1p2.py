@@ -39,7 +39,7 @@ def build(bench, root, label, env, package_root=ROOT, work=False):
         command = ["cargo", "bench", "--locked", "--profile", "bench-abort", "--no-default-features",
                    "--bench", bench, "--no-run", "--message-format=json"]
         if work:
-            command += ["--features", "diagnostics,typed-runtime-prototype/diagnostics"]
+            command += ["--features", "diagnostics,typed-runtime/diagnostics"]
         lifecycle.run_step(command,
                            cwd=package_root, env=env, stdout=stdout, stderr=subprocess.STDOUT, check=True)
     artifacts = []
