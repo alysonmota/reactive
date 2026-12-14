@@ -266,9 +266,19 @@ type Compute<T> = Box<dyn FnMut(&Runtime) -> Result<T>>;
 struct Typed<T> {
     values: UnsafeCell<[Option<T>; 2]>,
     current: Cell<usize>,
-    compute: UnsafeCell<Option<Compute<T>>>,
     equals: Equality<T>,
 }
+/// The one allocation of a node: the typed value cell followed by its callback.
+/// `repr(C)` keeps the cell at offset zero, so readers, which do not know `C`,
+/// cast the node pointer to `Typed<T>`.
+#[repr(C)]
+struct Node<T, C> {
+    cell: Typed<T>,
+    compute: UnsafeCell<Option<C>>,
+}
+/// Largest capture stored inside the node. A callback is moved out of its node
+/// while it runs, so bigger ones are boxed to keep that move cheap.
+const INLINE_CAPTURE: usize = 64;
 type Comparator<T> = Box<dyn Fn(&T, &T) -> bool>;
 enum Equality<T> {
     Function(fn(&T, &T) -> bool),
@@ -321,13 +331,15 @@ impl<T: PartialEq + 'static> Equality<T> {
         Self::Function(T::eq)
     }
 }
-impl<T> Typed<T> {
-    fn new(value: Option<T>, compute: Option<Compute<T>>, equals: Equality<T>) -> Self {
+impl<T, C> Node<T, C> {
+    fn new(value: Option<T>, compute: Option<C>, equals: Equality<T>) -> Self {
         Self {
-            values: UnsafeCell::new([value, None]),
-            current: Cell::new(0),
+            cell: Typed {
+                values: UnsafeCell::new([value, None]),
+                current: Cell::new(0),
+                equals,
+            },
             compute: UnsafeCell::new(compute),
-            equals,
         }
     }
 }
@@ -552,19 +564,19 @@ impl Runtime {
             resume_unwind(panic);
         }
     }
-    fn insert<T: 'static>(
+    fn insert<T: 'static, C: FnMut(&Runtime) -> Result<T> + 'static>(
         &self,
         value: Option<T>,
-        compute: Option<Compute<T>>,
+        compute: Option<C>,
         kind: Kind,
         equals: Equality<T>,
     ) -> Result<Handle<T>> {
         self.boundary(|| self.insert_inner(value, compute, kind, equals))
     }
-    fn insert_inner<T: 'static>(
+    fn insert_inner<T: 'static, C: FnMut(&Runtime) -> Result<T> + 'static>(
         &self,
         value: Option<T>,
-        compute: Option<Compute<T>>,
+        compute: Option<C>,
         kind: Kind,
         equals: Equality<T>,
     ) -> Result<Handle<T>> {
@@ -643,7 +655,7 @@ impl Runtime {
         let key = inserted?;
         // Preflight complete; allocate outside graph access. Inputs remain
         // independently protected on failure before this point.
-        let cell = Box::new(Typed::new(
+        let cell = Box::new(Node::new(
             value.1.take().unwrap(),
             compute.1.take().unwrap(),
             equals.1.take().unwrap(),
@@ -654,8 +666,8 @@ impl Runtime {
                 value: ptr,
                 descriptor: Descriptor {
                     type_id: TypeId::of::<T>(),
-                    execute: execute::<T>,
-                    destroy: destroy::<T>,
+                    execute: execute::<T, C>,
+                    destroy: destroy::<T, C>,
                 },
                 sources: Sources::new(),
                 reads: Sources::new(),
@@ -676,7 +688,12 @@ impl Runtime {
         })
     }
     pub fn signal<T: PartialEq + 'static>(&self, value: T) -> Result<Handle<T>> {
-        self.insert(Some(value), None, Kind::Signal, Equality::partial_eq())
+        self.insert(
+            Some(value),
+            None::<Compute<T>>,
+            Kind::Signal,
+            Equality::partial_eq(),
+        )
     }
     pub fn signal_with<T: 'static>(
         &self,
@@ -685,7 +702,7 @@ impl Runtime {
     ) -> Result<Handle<T>> {
         self.insert(
             Some(value),
-            None,
+            None::<Compute<T>>,
             Kind::Signal,
             Equality::Captured(Box::new(equals)),
         )
@@ -694,35 +711,33 @@ impl Runtime {
         &self,
         compute: impl FnMut(&Runtime) -> Result<T> + 'static,
     ) -> Result<Handle<T>> {
-        self.insert(
-            None,
-            Some(Box::new(compute)),
-            Kind::Memo,
-            Equality::partial_eq(),
-        )
+        self.computed(compute, Kind::Memo, Equality::partial_eq())
     }
     pub fn memo_with<T: 'static>(
         &self,
         compute: impl FnMut(&Runtime) -> Result<T> + 'static,
         equals: impl Fn(&T, &T) -> bool + 'static,
     ) -> Result<Handle<T>> {
-        self.insert(
-            None,
-            Some(Box::new(compute)),
-            Kind::Memo,
-            Equality::Captured(Box::new(equals)),
-        )
+        self.computed(compute, Kind::Memo, Equality::Captured(Box::new(equals)))
     }
     pub fn effect(
         &self,
-        mut callback: impl FnMut(&Runtime) -> Result<()> + 'static,
+        callback: impl FnMut(&Runtime) -> Result<()> + 'static,
     ) -> Result<Handle<()>> {
-        self.insert(
-            None,
-            Some(Box::new(move |rt| callback(rt))),
-            Kind::Effect,
-            Equality::partial_eq(),
-        )
+        self.computed(callback, Kind::Effect, Equality::partial_eq())
+    }
+    fn computed<T: 'static, C: FnMut(&Runtime) -> Result<T> + 'static>(
+        &self,
+        compute: C,
+        kind: Kind,
+        equals: Equality<T>,
+    ) -> Result<Handle<T>> {
+        if size_of::<C>() > INLINE_CAPTURE {
+            let boxed: Compute<T> = Box::new(compute);
+            self.insert(None, Some(boxed), kind, equals)
+        } else {
+            self.insert(None, Some(compute), kind, equals)
+        }
     }
     fn resolve<T: 'static>(&self, handle: Handle<T>) -> Result<NonNull<Typed<T>>> {
         if handle.runtime != self.0.id {
@@ -1420,11 +1435,16 @@ enum Fast<T> {
     Failed(Error),
     Done(bool, Option<T>),
 }
-unsafe fn execute<T: 'static>(ptr: NonNull<()>, rt: &Runtime, key: Key) -> Result<bool> {
+unsafe fn execute<T: 'static, C: FnMut(&Runtime) -> Result<T> + 'static>(
+    ptr: NonNull<()>,
+    rt: &Runtime,
+    key: Key,
+) -> Result<bool> {
+    let node = ptr.cast::<Node<T, C>>();
     let ptr = ptr.cast::<Typed<T>>();
     // SAFETY: descriptor is monomorphized for the pinned allocation's T.
     // Take the callback without retaining a cell reference across user code.
-    let mut compute = unsafe { (&mut *ptr.as_ref().compute.get()).take().expect("compute") };
+    let mut compute = unsafe { (&mut *node.as_ref().compute.get()).take().expect("compute") };
     let mut outcome = { catch_unwind(AssertUnwindSafe(|| compute(rt))) };
     match &outcome {
         Ok(Err(e)) => rt.record_failure(*e),
@@ -1498,14 +1518,14 @@ unsafe fn execute<T: 'static>(ptr: NonNull<()>, rt: &Runtime, key: Key) -> Resul
             Fast::Failed(error) => {
                 // SAFETY: the kernel proved liveness and no user code ran since.
                 unsafe {
-                    *ptr.as_ref().compute.get() = Some(compute);
+                    *node.as_ref().compute.get() = Some(compute);
                 }
                 return Err(error);
             }
             Fast::Done(changed, old) => {
                 // SAFETY: as above.
                 unsafe {
-                    *ptr.as_ref().compute.get() = Some(compute);
+                    *node.as_ref().compute.get() = Some(compute);
                 }
                 if changed {
                     rt.retire(old);
@@ -1542,7 +1562,7 @@ unsafe fn execute<T: 'static>(ptr: NonNull<()>, rt: &Runtime, key: Key) -> Resul
         // SAFETY: generational life revalidated; callback cannot substitute the
         // allocation for a live key, and no &Typed<T> crossed user code.
         unsafe {
-            *ptr.as_ref().compute.get() = Some(compute);
+            *node.as_ref().compute.get() = Some(compute);
         }
     } else {
         // Preserve the original panic if retiring the detached captures also
@@ -1618,13 +1638,13 @@ unsafe fn execute<T: 'static>(ptr: NonNull<()>, rt: &Runtime, key: Key) -> Resul
     Ok(changed)
 }
 
-unsafe fn destroy<T>(ptr: NonNull<()>, rt: Option<&Runtime>) {
+unsafe fn destroy<T, C>(ptr: NonNull<()>, rt: Option<&Runtime>) {
     // SAFETY: called exactly once for an allocation paired with this descriptor.
-    let mut cell = unsafe { Box::from_raw(ptr.cast::<Typed<T>>().as_ptr()) };
-    let a = cell.values.get_mut()[0].take();
-    let b = cell.values.get_mut()[1].take();
-    let callback = cell.compute.get_mut().take();
-    let equals = cell.equals;
+    let mut node = unsafe { Box::from_raw(ptr.cast::<Node<T, C>>().as_ptr()) };
+    let a = node.cell.values.get_mut()[0].take();
+    let b = node.cell.values.get_mut()[1].take();
+    let callback = node.compute.get_mut().take();
+    let equals = node.cell.equals;
     let mut first = None;
     capture_drop_record(a, rt, &mut first);
     capture_drop_record(b, rt, &mut first);
