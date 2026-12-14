@@ -27,7 +27,9 @@ impl Runtime {
     ) -> Result<()> {
         let mut hook = Protected(self, Some(hook.map(|h| Box::new(h) as Hook)));
         self.check(CREATE)?;
-        let old = self.0.hook.replace(hook.1.take().unwrap());
+        let hook = hook.1.take().unwrap();
+        self.0.hook_installed.set(hook.is_some());
+        let old = self.0.hook.replace(hook);
         self.0.notification_outstanding.set(false);
         self.retire(old);
         self.notify();
@@ -37,6 +39,7 @@ impl Runtime {
         if CAPS.get() & CREATE == 0 {
             return Err(capability_error(CREATE));
         }
+        self.0.hook_installed.set(false);
         let old = self.0.hook.take();
         self.0.notification_outstanding.set(false);
         self.retire(old);
@@ -51,7 +54,14 @@ impl Runtime {
     pub fn flush_notification_outstanding(&self) -> bool {
         self.0.notification_outstanding.get()
     }
+    /// Runs on every operation, including clean reads.
+    #[inline]
     pub(super) fn notify(&self) {
+        if self.0.hook_installed.get() {
+            self.notify_installed();
+        }
+    }
+    fn notify_installed(&self) {
         if CAPS.get() & FLUSH == 0
             || self.0.status.get() != 0
             || self.0.notification_depth.get() != 0

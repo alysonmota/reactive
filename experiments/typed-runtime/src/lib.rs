@@ -369,6 +369,8 @@ struct Inner {
     executions: Cell<usize>,
     notification_depth: Cell<usize>,
     notification_outstanding: Cell<bool>,
+    /// Mirrors `hook.is_some()` so that `notify` costs one load without a hook.
+    hook_installed: Cell<bool>,
     hook: std::cell::RefCell<Option<notification::Hook>>,
     failures: std::cell::RefCell<failures::Failures>,
     #[cfg(feature = "diagnostics")]
@@ -461,6 +463,7 @@ impl Runtime {
             executions: Cell::new(0),
             notification_depth: Cell::new(0),
             notification_outstanding: Cell::new(false),
+            hook_installed: Cell::new(false),
             hook: std::cell::RefCell::new(None),
             failures: Default::default(),
             #[cfg(feature = "diagnostics")]
@@ -1098,6 +1101,7 @@ impl Runtime {
                 self.0.status.set(2);
             }
             self.0.notification_outstanding.set(false);
+            self.0.hook_installed.set(false);
             let hook = self.0.hook.take();
             let mut hook = Protected(self, Some(hook));
             let result = self.shutdown_owners();
