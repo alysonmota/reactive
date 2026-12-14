@@ -104,8 +104,6 @@ def main():
         '## Reproduzir e verificar', '', '```sh',
         'cargo test --locked --profile fast-dev --workspace --all-features',
         'cargo clippy --locked --profile fast-dev --workspace --all-targets --all-features -- -D warnings',
-        'python3 benches/port-production-tests.py --check',
-        'python3 benches/review-production-coverage.py',
         'python3 benches/attest-typed-miri-guard.py',
         'python3 benches/analyze-typed-audit.py',
         '# Novos labels exclusivos para repetir as medições:',

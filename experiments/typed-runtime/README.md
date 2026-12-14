@@ -142,7 +142,6 @@ impl Send/Sync, ponteiro no handle público ou acesso unchecked sem validação.
 cargo test --locked --profile fast-dev --workspace --all-features
 cargo test --locked --profile fast-dev --test p1p2_safety --test p1p2_differential --test p1p2_contracts --test p1p2_lifecycle
 cargo clippy --locked --profile fast-dev --workspace --all-targets --all-features -- -D warnings
-python3 benches/review-production-coverage.py
 python3 benches/run-typed-miri.py my-api --case api --timeout 180
 python3 benches/run-typed-miri.py my-optimizations --case optimization --timeout 300
 python3 benches/run-typed-miri.py my-frames --case frames --timeout 600

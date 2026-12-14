@@ -323,3 +323,6 @@ pub use typed_runtime_prototype::{
     DisposeOutcome, Error as RuntimeError, EvaluationPhase, FlushOptions, FlushOutcome,
     FlushReport, QueueMembership, RuntimeStatus, State,
 };
+
+#[cfg(test)]
+mod tests;

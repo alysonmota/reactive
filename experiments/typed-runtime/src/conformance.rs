@@ -1,4 +1,4 @@
-//! Ports of ALL 16 cases in src/runtime/conformance.rs. Private storage
+//! Ports of ALL 16 cases in the previous runtime's conformance.rs. Private storage
 //! assertions are expressed against this backend's representation, not omitted
 //! because a source is dead or the runtime is poisoned. See the coverage table.
 use super::*;
