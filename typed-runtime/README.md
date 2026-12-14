@@ -156,6 +156,9 @@ python3 benches/analyze-p1p2-contracts.py
 python3 benches/analyze-typed-audit.py
 ```
 
+No GitHub, o workflow `.github/workflows/miri.yml` roda a suíte sob Miri em PRs
+e pushes na main que alterem o runtime, e também pode ser disparado manualmente.
+
 Labels são exclusivos. O analyzer novo usa o prefixo `p1p2-contract-v2` por
 default; aceita `--prefix` para o conjunto completo de labels final/memory/work/
 sham/matrix/retention. Relatório: `benches/.log/P1P2-CONTRACTS.md`.
