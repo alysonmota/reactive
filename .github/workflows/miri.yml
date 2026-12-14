@@ -1,0 +1,99 @@
+name: Miri
+
+# The runtime contains unsafe code; Miri checks it for undefined behavior.
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "typed-runtime/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "benches/run-typed-miri.py"
+      - ".github/workflows/miri.yml"
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "typed-runtime/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "benches/run-typed-miri.py"
+      - ".github/workflows/miri.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: miri-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The same nightly as benches/run-typed-miri.py.
+  NIGHTLY: nightly-2026-08-29
+  # .cargo/config.toml asks for sccache, which the runner does not have.
+  RUSTC_WRAPPER: ""
+  # Randomized model test: the engine's runs separately in seed shards, and the
+  # copy in `reactive` would take about an hour in a single test.
+  MODEL_TEST: randomized_reads_writes_branches
+
+jobs:
+  tests:
+    name: ${{ matrix.package }} (${{ matrix.shard }}/${{ matrix.shards }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { package: typed-runtime, shard: 1, shards: 4 }
+          - { package: typed-runtime, shard: 2, shards: 4 }
+          - { package: typed-runtime, shard: 3, shards: 4 }
+          - { package: typed-runtime, shard: 4, shards: 4 }
+          # The public layer over the engine.
+          - { package: reactive, shard: 1, shards: 2 }
+          - { package: reactive, shard: 2, shards: 2 }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system libraries
+        run: sudo apt-get update && sudo apt-get install -y libwayland-dev pkg-config
+      - name: Install Miri
+        run: rustup toolchain install "$NIGHTLY" --profile minimal --component miri,rust-src
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      # p1p2_differential compares against Sycamore and Leptos and repeats the
+      # contracts of p1p2_contracts.
+      - name: Run tests under Miri
+        run: >
+          cargo "+$NIGHTLY" miri nextest run --locked --cargo-profile fast-dev
+          -p ${{ matrix.package }} --all-features
+          --partition count:${{ matrix.shard }}/${{ matrix.shards }}
+          --no-fail-fast
+          -E "not test($MODEL_TEST) & not binary(p1p2_differential)"
+
+  model:
+    name: model seeds ${{ matrix.seeds }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        seeds: ["1-4", "5-8", "9-12", "13-16", "17-20", "21-24", "25-28", "29-32"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system libraries
+        run: sudo apt-get update && sudo apt-get install -y libwayland-dev pkg-config
+      - name: Install Miri
+        run: rustup toolchain install "$NIGHTLY" --profile minimal --component miri,rust-src
+      - name: Run the model under Miri
+        env:
+          SEEDS: ${{ matrix.seeds }}
+        run: >
+          python3 benches/run-typed-miri.py ci-model --case model
+          --seed-start "${SEEDS%-*}" --seed-end "${SEEDS#*-}" --timeout 20000
+      - name: Show Miri output
+        if: always()
+        run: cat benches/.log/runs/ci-model/stdout.log

@@ -8,8 +8,6 @@ pub(super) struct Frame {
     cursor: usize,
     verified: u64,
     kind: Kind,
-    caps: u8,
-    pure: bool,
     waiting: bool,
 }
 #[derive(Clone, Copy)]
@@ -123,20 +121,11 @@ impl Session<'_> {
             return Err(Error::DepthLimit);
         }
         let kind = h.kind;
-        // Sources cannot be effects, so descendants are pure READ frames.
-        let (caps, pure) = (self.context.caps, self.context.pure);
         frames.push(Frame {
             key,
             cursor: 0,
             verified: self.epoch,
             kind,
-            caps: caps
-                & if kind == Kind::Effect {
-                    ALL & !FLUSH
-                } else {
-                    READ
-                },
-            pure: pure || kind != Kind::Effect,
             waiting: false,
         });
         g.hot[key.index as usize].phase = EvaluationPhase::Checking;
@@ -245,8 +234,10 @@ impl Session<'_> {
                 .0
                 .depth
                 .set(self.context.depth + frame_count - self.base);
-            CAPS.set(f.caps);
-            PURE.set(f.pure);
+            // Only an effect keeps the session's write capabilities and purity.
+            let effect = f.kind == Kind::Effect;
+            CAPS.set(self.context.caps & if effect { ALL & !FLUSH } else { READ });
+            PURE.set(self.context.pure || !effect);
             let prepared = self.rt.prepare_logical_execution(g, key)?;
             let executable = if prepared {
                 self.resolve_executable(g, key, f.kind, true)
