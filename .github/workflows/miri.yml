@@ -35,8 +35,9 @@ env:
   NIGHTLY: nightly-2026-08-29
   # .cargo/config.toml asks for sccache, which the runner does not have.
   RUSTC_WRAPPER: ""
-  # Randomized model test, run separately in seed shards.
-  MODEL_TEST: conformance::randomized_reads_writes_branches_flush_and_disposal_match_reference_model
+  # Randomized model test: the engine's runs separately in seed shards, and the
+  # copy in `reactive` would take about an hour in a single test.
+  MODEL_TEST: randomized_reads_writes_branches
 
 jobs:
   tests:
@@ -63,13 +64,15 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest
+      # p1p2_differential compares against Sycamore and Leptos and repeats the
+      # contracts of p1p2_contracts.
       - name: Run tests under Miri
         run: >
           cargo "+$NIGHTLY" miri nextest run --locked --cargo-profile fast-dev
           -p ${{ matrix.package }} --all-features
           --partition count:${{ matrix.shard }}/${{ matrix.shards }}
           --no-fail-fast
-          -E "not test(=$MODEL_TEST)"
+          -E "not test($MODEL_TEST) & not binary(p1p2_differential)"
 
   model:
     name: model seeds ${{ matrix.seeds }}
