@@ -4,19 +4,19 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace]
-members = ["experiments/typed-runtime"]
+members = ["typed-runtime"]
 default-members = ["."]
 resolver = "3"
 
 [features]
 default = []
-diagnostics = ["typed-runtime-prototype/diagnostics"]
-verification = ["typed-runtime-prototype/verification"]
-experimental-inline-reads = ["typed-runtime-prototype/experimental-inline-reads"]
+diagnostics = ["typed-runtime/diagnostics"]
+verification = ["typed-runtime/verification"]
+experimental-inline-reads = ["typed-runtime/experimental-inline-reads"]
 paint-flash = []
 
 [dependencies]
-typed-runtime-prototype = { path = "experiments/typed-runtime" }
+typed-runtime = { path = "typed-runtime" }
 wgpu = "0.19"
 pollster = "0.3"
 bytemuck = { version = "1", features = ["derive"] }

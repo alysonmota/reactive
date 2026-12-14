@@ -1,5 +1,10 @@
 # Arquitetura de acesso a handles
 
+> **Nota:** este documento descreve a implementação anterior, baseada em arenas.
+> O runtime atual é o crate [`typed-runtime`](../typed-runtime/README.md);
+> os detalhes de arena e de acesso abaixo ficam como registro de projeto.
+
+
 ## Referência e desenho selecionado
 
 Sycamore 0.9.4 também usa handles não proprietários e generacionais. Seu

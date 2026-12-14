@@ -2,7 +2,7 @@
 
 use std::{fmt, rc::Rc};
 
-use typed_runtime_prototype as engine;
+use typed_runtime as engine;
 
 use crate::{
     DisposeOutcome, EffectHandle, FlushOptions, FlushReport, Memo, OwnerHandle, RuntimeError,

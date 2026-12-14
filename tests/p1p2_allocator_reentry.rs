@@ -6,7 +6,7 @@ use std::{
     cell::{Cell, RefCell},
     panic::{AssertUnwindSafe, catch_unwind},
 };
-use typed_runtime_prototype::Runtime;
+use typed_runtime::Runtime;
 
 thread_local! {
     static TARGET: RefCell<Option<Runtime>> = const { RefCell::new(None) };
@@ -57,7 +57,7 @@ static ALLOCATOR: Allocator = Allocator;
 #[test]
 fn allocator_cannot_reborrow_graph_during_alloc_realloc_or_dealloc() {
     for operation in 0..3 {
-        let rt = typed_runtime_prototype::Runtime::new();
+        let rt = typed_runtime::Runtime::new();
         if operation != 0 {
             for _ in 0..8 {
                 rt.create_root().unwrap();
@@ -90,7 +90,7 @@ fn allocator_cannot_reborrow_graph_during_alloc_realloc_or_dealloc() {
 #[test]
 fn allocator_cannot_reborrow_while_evaluation_arena_grows() {
     for operation in 0..2 {
-        let rt = typed_runtime_prototype::Runtime::new();
+        let rt = typed_runtime::Runtime::new();
         let root = rt.create_root().unwrap();
         let tail = rt
             .with_owner(root, |r| {

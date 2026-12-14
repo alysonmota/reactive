@@ -1463,7 +1463,7 @@ dependencies = [
  "sycamore-reactive",
  "taffy",
  "tiny-skia",
- "typed-runtime-prototype",
+ "typed-runtime",
  "vello_cpu",
  "wayland-client",
  "wayland-protocols",
@@ -1957,8 +1957,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "typed-runtime-prototype"
-version = "0.0.0"
+name = "typed-runtime"
+version = "0.1.0"
 dependencies = [
  "smallvec",
 ]

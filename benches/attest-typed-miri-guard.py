@@ -13,7 +13,7 @@ def digest(text):return hashlib.sha256(text.encode()).hexdigest()
 def lines(text):return [line.strip() for line in text.splitlines() if line.strip()]
 def main():
     old=json.loads((LOG/'p1p2-audit-v3-pre-guard-source.json').read_text())
-    path='experiments/typed-runtime/src/lib.rs'
+    path='typed-runtime/src/lib.rs'
     original=old['sources'][path];current=(ROOT/path).read_text()
     attribute='#[cfg(any(test, feature = "verification"))]'
     assert original.count(attribute)==3

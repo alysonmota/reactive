@@ -1,5 +1,10 @@
 # Plano de ação: redesenho orientado a desempenho
 
+> **Nota:** este documento descreve a implementação anterior, baseada em arenas.
+> O runtime atual é o crate [`typed-runtime`](../typed-runtime/README.md);
+> o plano abaixo fica como registro de como se chegou a ele.
+
+
 ## Decisão
 
 Parar a sequência de microfusões como estratégia principal. Construir um

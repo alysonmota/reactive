@@ -1,5 +1,11 @@
 # Suíte obrigatória de testes (etapa 8)
 
+> **Nota:** este documento descreve a implementação anterior, baseada em arenas.
+> O runtime atual é o crate [`typed-runtime`](../typed-runtime/README.md);
+> os testes do contrato público estão em `src/tests/` e os do motor em
+> `typed-runtime/src/`.
+
+
 Os testes são executados junto ao desenvolvimento de cada contrato. A etapa 8
 consolida essa cobertura e acrescenta regressões/modelo em
 `src/runtime/conformance.rs`, compilado somente com `cfg(test)`. Não há novas

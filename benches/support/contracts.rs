@@ -215,14 +215,14 @@ impl Backend for Local {
     }
 }
 #[derive(Clone)]
-struct Typed(typed_runtime_prototype::Runtime);
+struct Typed(typed_runtime::Runtime);
 impl Backend for Typed {
     const NAME: &'static str = "typed_research";
-    type Owner = typed_runtime_prototype::OwnerHandle;
-    type Value = typed_runtime_prototype::Handle<u64>;
-    type Effect = typed_runtime_prototype::Handle<()>;
+    type Owner = typed_runtime::OwnerHandle;
+    type Value = typed_runtime::Handle<u64>;
+    type Effect = typed_runtime::Handle<()>;
     fn new() -> Self {
-        Self(typed_runtime_prototype::Runtime::new())
+        Self(typed_runtime::Runtime::new())
     }
     fn root(&self) -> Self::Owner {
         self.0.create_root().unwrap()
@@ -279,7 +279,7 @@ impl Backend for Typed {
     fn flush(&self, rounds: usize, work: Option<usize>) -> (String, usize, usize, usize, bool) {
         let r = self
             .0
-            .flush_with(typed_runtime_prototype::FlushOptions {
+            .flush_with(typed_runtime::FlushOptions {
                 max_rounds: rounds,
                 max_work: work,
                 deadline: None,
@@ -299,9 +299,7 @@ impl Backend for Typed {
     }
     fn hook(&self, c: Rc<Cell<usize>>) {
         self.0
-            .set_request_flush_hook(Some(move |_: &typed_runtime_prototype::Runtime| {
-                c.set(c.get() + 1)
-            }))
+            .set_request_flush_hook(Some(move |_: &typed_runtime::Runtime| c.set(c.get() + 1)))
             .unwrap();
     }
     fn shutdown(&self) {
@@ -310,7 +308,7 @@ impl Backend for Typed {
     fn settle(&self) {
         assert_eq!(
             self.0.flush_with(Default::default()).unwrap().outcome,
-            typed_runtime_prototype::FlushOutcome::Stabilized
+            typed_runtime::FlushOutcome::Stabilized
         );
     }
     #[cfg(test)]
@@ -334,7 +332,7 @@ impl Backend for Typed {
     #[cfg(test)]
     fn bad_memo(&self) -> Self::Value {
         self.0
-            .memo(|_| Err(typed_runtime_prototype::Error::CallbackFailed("compute")))
+            .memo(|_| Err(typed_runtime::Error::CallbackFailed("compute")))
             .unwrap()
     }
     #[cfg(test)]
@@ -356,7 +354,7 @@ impl Backend for Typed {
                 if panic {
                     std::panic::panic_any(label);
                 }
-                Err(typed_runtime_prototype::Error::CallbackFailed(label))
+                Err(typed_runtime::Error::CallbackFailed(label))
             })
             .unwrap();
     }

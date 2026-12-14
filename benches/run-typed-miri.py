@@ -26,7 +26,7 @@ CASES={
  'production':['production_ports::'],
 }
 def hashes():
-    paths=list((ROOT/'experiments/typed-runtime').rglob('*.rs'))+[ROOT/'experiments/typed-runtime/Cargo.toml',ROOT/'Cargo.toml',ROOT/'Cargo.lock',Path(__file__)]
+    paths=list((ROOT/'typed-runtime').rglob('*.rs'))+[ROOT/'typed-runtime/Cargo.toml',ROOT/'Cargo.toml',ROOT/'Cargo.lock',Path(__file__)]
     return {str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
 def main():
     p=argparse.ArgumentParser(__doc__);p.add_argument('label');p.add_argument('--case',choices=CASES,required=True);p.add_argument('--cpu',type=int,default=3);p.add_argument('--timeout',type=int,default=600);p.add_argument('--seed-start',type=int,default=1);p.add_argument('--seed-end',type=int,default=32);a=p.parse_args()
@@ -39,7 +39,7 @@ def main():
     flags='-Zmiri-env-forward=TYPED_MODEL_SEED_START -Zmiri-env-forward=TYPED_MODEL_SEED_END'
     if a.case=='model':env['MIRIFLAGS']=flags
     env['TYPED_MODEL_SEED_START']=str(a.seed_start);env['TYPED_MODEL_SEED_END']=str(a.seed_end)
-    command=['taskset','-c',str(a.cpu),'cargo','+nightly-2026-08-29','miri','test','--locked','--profile','fast-dev','-p','typed-runtime-prototype','--all-features']+CASES[a.case]
+    command=['taskset','-c',str(a.cpu),'cargo','+nightly-2026-08-29','miri','test','--locked','--profile','fast-dev','-p','typed-runtime','--all-features']+CASES[a.case]
     before=hashes();start=time.monotonic()
     print(f'{a.label}: {a.case}, cpu={a.cpu}, timeout={a.timeout}s, seeds={a.seed_start}..{a.seed_end}',flush=True)
     timed_out=False

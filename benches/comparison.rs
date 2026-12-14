@@ -28,9 +28,9 @@ impl CallbackView for RuntimeView<'_, reactive::Runtime> {
         memo.try_get_copy(self.0).unwrap()
     }
 }
-impl CallbackView for RuntimeView<'_, typed_runtime_prototype::Runtime> {
-    type Signal = typed_runtime_prototype::Handle<u64>;
-    type Memo = typed_runtime_prototype::Handle<u64>;
+impl CallbackView for RuntimeView<'_, typed_runtime::Runtime> {
+    type Signal = typed_runtime::Handle<u64>;
+    type Memo = typed_runtime::Handle<u64>;
     fn get(&self, signal: Self::Signal) -> u64 {
         self.0.get(signal).unwrap()
     }
@@ -150,16 +150,16 @@ impl Drop for Local {
 }
 
 struct Typed {
-    runtime: typed_runtime_prototype::Runtime,
-    owner: Option<typed_runtime_prototype::OwnerHandle>,
+    runtime: typed_runtime::Runtime,
+    owner: Option<typed_runtime::OwnerHandle>,
 }
 impl Engine for Typed {
     const NAME: &'static str = "typed_research";
-    type Signal = typed_runtime_prototype::Handle<u64>;
-    type Memo = typed_runtime_prototype::Handle<u64>;
-    type View<'a> = RuntimeView<'a, typed_runtime_prototype::Runtime>;
+    type Signal = typed_runtime::Handle<u64>;
+    type Memo = typed_runtime::Handle<u64>;
+    type View<'a> = RuntimeView<'a, typed_runtime::Runtime>;
     fn new() -> Self {
-        let runtime = typed_runtime_prototype::Runtime::new();
+        let runtime = typed_runtime::Runtime::new();
         let owner = Some(runtime.create_root().unwrap());
         Self { runtime, owner }
     }
@@ -554,7 +554,7 @@ pub(crate) fn p1p2_memory(
         rows.push(measure::<Leptos>(allocator, shape));
     }
     let resources = contracts::memory(allocator);
-    serde_json::json!({"rows": rows, "prototype_layout": typed_runtime_prototype::Runtime::layout(),"owner_resources":resources,
+    serde_json::json!({"rows": rows, "prototype_layout": typed_runtime::Runtime::layout(),"owner_resources":resources,
         "scope": "Typed research core with explicit ownership, cleanups, writable effects, snapshot rounds, budgets, batching and hooks; not full API conformance"})
 }
 

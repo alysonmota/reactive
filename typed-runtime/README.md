@@ -1,7 +1,8 @@
-# Typed runtime — protótipo P1/P2, não produção
+# Typed runtime
 
-Crate de pesquisa `publish = false`, membro do workspace e **somente
-dev-dependency** da biblioteca principal. Não altera sua API ou código em src/.
+Motor do crate `reactive`: a API pública em `../src` é uma camada fina sobre
+este crate, que concentra armazenamento tipado, avaliação, ownership, effects,
+agendamento e diagnósticos. É o único runtime do projeto.
 
 ## Implementado
 
@@ -12,7 +13,7 @@ da fronteira topológica fundido até o próximo callback. Preserva lazy/equalit
 cut e revalida depois de callbacks. Não há lista especulativa executando todas
 as fontes antigas, nem seleção de estratégia.
 
-Resultados e limites históricos: `../../benches/LOGICAL-PREPARE.md`.
+Resultados e limites históricos: `../benches/LOGICAL-PREPARE.md`.
 
 FullFrames e LightFrames foram removidos. Os experimentos SharedPlan, GlobalPlan,
 LocalPlan (incluindo suas variantes Dirty/Optimized) e OrderedDemand foram

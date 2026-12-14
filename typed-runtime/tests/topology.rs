@@ -5,7 +5,7 @@ use std::{
     cell::{Cell, RefCell},
     panic::{AssertUnwindSafe, catch_unwind},
 };
-use typed_runtime_prototype::{Error, Runtime, TraceRelation};
+use typed_runtime::{Error, Runtime, TraceRelation};
 
 thread_local! {
     static TARGET: RefCell<Option<Runtime>> = const { RefCell::new(None) };

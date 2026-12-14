@@ -315,11 +315,11 @@ mod runtime;
 pub use handle::{EffectHandle, Memo, OwnerHandle, Signal};
 pub use runtime::{DisposeTarget, Runtime, WeakRuntime};
 #[cfg(feature = "diagnostics")]
-pub use typed_runtime_prototype::{
+pub use typed_runtime::{
     CycleFrame, DiagnosticCounters, DiagnosticId, DiagnosticKind, GraphSnapshot, NodeSnapshot,
     RuntimeDiagnostics, SourceSnapshot, StorageMetrics,
 };
-pub use typed_runtime_prototype::{
+pub use typed_runtime::{
     DisposeOutcome, Error as RuntimeError, EvaluationPhase, FlushOptions, FlushOutcome,
     FlushReport, QueueMembership, RuntimeStatus, State,
 };

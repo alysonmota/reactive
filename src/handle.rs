@@ -1,6 +1,6 @@
 use std::{fmt, hash::Hash, hash::Hasher};
 
-use typed_runtime_prototype::{Handle, Kind};
+use typed_runtime::{Handle, Kind};
 
 use crate::{Runtime, RuntimeError};
 
@@ -141,7 +141,7 @@ impl EffectHandle {
 }
 
 /// Non-owning explicit lifetime scope handle.
-pub struct OwnerHandle(pub(crate) typed_runtime_prototype::OwnerHandle);
+pub struct OwnerHandle(pub(crate) typed_runtime::OwnerHandle);
 
 handle_traits!(OwnerHandle);
 
