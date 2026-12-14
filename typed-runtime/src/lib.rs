@@ -119,7 +119,8 @@ struct Key {
 pub struct Handle<T> {
     runtime: u64,
     key: Key,
-    marker: PhantomData<(T, Rc<()>)>,
+    /// Covariant in `T` and `!Send`, like an `Rc` of the value.
+    marker: PhantomData<Rc<T>>,
 }
 impl<T> std::fmt::Debug for Handle<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -201,8 +202,9 @@ pub enum Kind {
     Memo,
     Effect,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum EvaluationPhase {
+    #[default]
     Idle,
     Checking,
     Cleaning,

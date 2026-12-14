@@ -458,7 +458,7 @@ fn snapshots_observe_no_values_and_preserve_cycle_and_failure_after_shutdown() {
             .iter()
             .all(|n| n.phase == EvaluationPhase::Idle
                 && n.state == State::Dirty
-                && n.failure.as_deref() == Some(&Error::Cycle))
+                && n.failure == Some(Error::Cycle))
     );
     rt.shutdown().unwrap();
     assert_eq!(rt.diagnostics().unwrap().cycle, d.cycle);

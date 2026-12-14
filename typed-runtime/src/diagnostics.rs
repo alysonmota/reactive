@@ -58,8 +58,9 @@ pub struct RuntimeDiagnostics {
     pub cycle: Vec<CycleFrame>,
     pub storage: StorageMetrics,
     pub status: RuntimeStatus,
-    pub first_failure: Option<Rc<Error>>,
-    pub secondary_failures: Vec<Rc<Error>>,
+    /// Copies, so that snapshots stay `Send` and `Sync`.
+    pub first_failure: Option<Error>,
+    pub secondary_failures: Vec<Error>,
 }
 #[derive(Clone, Debug)]
 pub struct SourceSnapshot {
@@ -81,7 +82,7 @@ pub struct NodeSnapshot {
     pub queue: QueueMembership,
     pub sources: Vec<SourceSnapshot>,
     pub observers: usize,
-    pub failure: Option<Rc<Error>>,
+    pub failure: Option<Error>,
 }
 #[derive(Clone, Debug)]
 pub struct GraphSnapshot {
@@ -158,8 +159,8 @@ impl Runtime {
                 cycle: self.0.diagnostic.borrow().cycle.clone(),
                 storage: metrics,
                 status: self.status(),
-                first_failure: self.first_failure(),
-                secondary_failures: self.secondary_failures(),
+                first_failure: self.first_failure().as_deref().copied(),
+                secondary_failures: self.secondary_failures().iter().map(|e| **e).collect(),
             })
         })
     }
@@ -221,7 +222,7 @@ impl Runtime {
                                 })
                                 .collect(),
                             observers: c.observers.len(),
-                            failure: c.failure.clone(),
+                            failure: c.failure.as_deref().copied(),
                         }
                     })
                     .collect(),

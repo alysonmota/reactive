@@ -4,33 +4,40 @@ use typed_runtime::{Handle, Kind};
 
 use crate::{Runtime, RuntimeError};
 
-macro_rules! handle_traits {
+macro_rules! handle_debug {
     ($name:ident $(<$t:ident>)?) => {
-        impl$(<$t>)? Copy for $name$(<$t>)? {}
+        impl$(<$t>)? fmt::Debug for $name$(<$t>)? {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.debug_tuple(stringify!($name)).field(&self.0).finish()
+            }
+        }
+    };
+}
 
-        impl$(<$t>)? Clone for $name$(<$t>)? {
+/// Written by hand so that the bounds do not depend on the value type.
+macro_rules! handle_traits {
+    ($name:ident<$t:ident>) => {
+        handle_debug!($name<$t>);
+
+        impl<$t> Copy for $name<$t> {}
+
+        impl<$t> Clone for $name<$t> {
             fn clone(&self) -> Self {
                 *self
             }
         }
 
-        impl$(<$t>)? PartialEq for $name$(<$t>)? {
+        impl<$t> PartialEq for $name<$t> {
             fn eq(&self, other: &Self) -> bool {
                 self.0 == other.0
             }
         }
 
-        impl$(<$t>)? Eq for $name$(<$t>)? {}
+        impl<$t> Eq for $name<$t> {}
 
-        impl$(<$t>)? Hash for $name$(<$t>)? {
+        impl<$t> Hash for $name<$t> {
             fn hash<H: Hasher>(&self, state: &mut H) {
                 self.0.hash(state);
-            }
-        }
-
-        impl$(<$t>)? fmt::Debug for $name$(<$t>)? {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.debug_tuple(stringify!($name)).field(&self.0).finish()
             }
         }
     };
@@ -129,9 +136,10 @@ impl<T: Clone> Signal<T> {
 }
 
 /// Non-owning effect handle.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EffectHandle(pub(crate) Handle<()>);
 
-handle_traits!(EffectHandle);
+handle_debug!(EffectHandle);
 
 impl EffectHandle {
     /// Validates this non-owning handle without executing callbacks.
@@ -141,9 +149,10 @@ impl EffectHandle {
 }
 
 /// Non-owning explicit lifetime scope handle.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct OwnerHandle(pub(crate) typed_runtime::OwnerHandle);
 
-handle_traits!(OwnerHandle);
+handle_debug!(OwnerHandle);
 
 impl OwnerHandle {
     /// Validates this non-owning handle without executing callbacks.
