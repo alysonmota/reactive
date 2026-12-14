@@ -880,7 +880,80 @@ impl Runtime {
         }
     }
     pub fn set<T: 'static>(&self, handle: Handle<T>, value: T) -> Result<()> {
+        let mut value = Some(value);
+        // The boundary's overflow contract belongs to the general path.
+        if self.0.notification_depth.get() != usize::MAX
+            && let Some(result) = self.set_primitive(handle, &mut value)
+        {
+            return result;
+        }
+        let value = value.expect("the primitive path keeps the value when it declines");
         self.boundary(|| self.set_inner(handle, value))
+    }
+    /// Writes a signal whose equality is a std primitive's, in ONE graph kernel:
+    /// comparison, publication and marking have no user code between them.
+    ///
+    /// Returns `None`, with `value` untouched, for everything else, including
+    /// every error, which the general path reports.
+    fn set_primitive<T: 'static>(
+        &self,
+        handle: Handle<T>,
+        value: &mut Option<T>,
+    ) -> Option<Result<()>> {
+        if handle.runtime != self.0.id || self.check(WRITE).is_err() {
+            return None;
+        }
+        // The replaced value on a change, the rejected one on an equal write.
+        let retired = self.graph(|g| {
+            let h = header(g, handle.key).ok()?;
+            if h.kind != Kind::Signal {
+                return None;
+            }
+            let revision = h.revision.checked_add(1)?;
+            let freshness = h.freshness.checked_add(1)?;
+            let c = g.cold[handle.key.index as usize].as_ref()?;
+            if c.descriptor.type_id != TypeId::of::<T>() {
+                return None;
+            }
+            // SAFETY: type, generation and life were checked in this kernel.
+            // The equality is trusted, so no user code runs while the value is
+            // borrowed, and no reference escapes the kernel.
+            let replaced = unsafe {
+                let cell = c.value.cast::<Typed<T>>();
+                let cell = cell.as_ref();
+                if !cell.equals.is_trusted() {
+                    return None;
+                }
+                let slot = &mut (&mut *cell.values.get())[cell.current.get()];
+                if cell.equals.equal(slot.as_ref()?, value.as_ref()?) {
+                    return value.take();
+                }
+                std::mem::replace(slot, value.take())
+            };
+            let h = header_mut(g, handle.key).ok()?;
+            h.revision = revision;
+            h.freshness = freshness;
+            #[cfg(feature = "topology-diagnostics")]
+            if self.0.topology_enabled.get() {
+                self.0.topology.borrow_mut().changed(handle.key);
+            }
+            mark(g, handle.key);
+            replaced
+        });
+        // Declined: the value is still here.
+        if value.is_some() {
+            return None;
+        }
+        self.retire(retired);
+        if self.0.status.get() == 1 {
+            return Some(Err(self
+                .first_failure()
+                .as_deref()
+                .copied()
+                .unwrap_or(Error::Poisoned)));
+        }
+        self.notify();
+        Some(Ok(()))
     }
     fn set_inner<T: 'static>(&self, handle: Handle<T>, value: T) -> Result<()> {
         let mut value = Protected(self, Some(value));
