@@ -343,6 +343,50 @@ impl<T, C> Node<T, C> {
         }
     }
 }
+/// Edge lists of disposed nodes, handed to new ones, so that replacing nodes
+/// does not allocate their lists again.
+#[derive(Default)]
+struct Spare {
+    sources: Vec<Sources>,
+    observers: Vec<Vec<Observer>>,
+}
+/// Lists kept of each kind, and the only size kept: the one a first push makes.
+const SPARE_LISTS: usize = 1024;
+const SPARE_CAPACITY: usize = 4;
+impl Spare {
+    /// Takes the lists of a node that is going away. Nothing is freed here: the
+    /// graph is borrowed and the allocator may reenter the runtime.
+    fn recycle(&mut self, node: &mut Cold) {
+        // Inline sources never allocate a first list, so none would be reused.
+        if cfg!(not(feature = "experimental-inline-reads")) {
+            for list in [&mut node.sources, &mut node.reads] {
+                if list.capacity() == SPARE_CAPACITY && self.sources.len() < SPARE_LISTS {
+                    list.clear();
+                    self.sources.push(std::mem::take(list));
+                }
+            }
+        }
+        let list = &mut node.observers;
+        if list.capacity() == SPARE_CAPACITY && self.observers.len() < SPARE_LISTS {
+            list.clear();
+            self.observers.push(std::mem::take(list));
+        }
+    }
+    /// The read list for a new node of `kind`. Signals read nothing.
+    fn sources(&mut self, kind: Kind) -> Sources {
+        match kind {
+            Kind::Signal => Sources::new(),
+            _ => self.sources.pop().unwrap_or_default(),
+        }
+    }
+    /// The observer list for a new node of `kind`. Effects are never observed.
+    fn observers(&mut self, kind: Kind) -> Vec<Observer> {
+        match kind {
+            Kind::Effect => Vec::new(),
+            _ => self.observers.pop().unwrap_or_default(),
+        }
+    }
+}
 struct Graph {
     #[cfg(test)]
     node_limit: usize,
@@ -362,6 +406,7 @@ struct Graph {
     roots: Vec<Key>,
     exhausted: bool,
     sequence: u64,
+    spare: Spare,
 }
 struct Inner {
     kernel_active: Cell<bool>,
@@ -452,6 +497,7 @@ impl Runtime {
                 marks: Vec::new(),
                 pending: Vec::new(),
                 current: Vec::new(),
+                spare: Spare::default(),
                 pending_live: 0,
                 current_live: 0,
                 round: 0,
@@ -670,8 +716,8 @@ impl Runtime {
                     destroy: destroy::<T, C>,
                 },
                 sources: Sources::new(),
-                reads: Sources::new(),
-                observers: Vec::new(),
+                reads: g.spare.sources(kind),
+                observers: g.spare.observers(kind),
                 scope_epoch: 0,
                 owner,
                 execution_owner: None,
