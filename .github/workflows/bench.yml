@@ -1,0 +1,105 @@
+name: Benchmarks
+
+# Every merge into main is measured against the commit it replaces. The gate is
+# the instruction count (deterministic); times against Sycamore and Leptos are
+# reported, not enforced, because shared runners are noisy.
+on:
+  pull_request:
+    paths: &code
+      - "src/**"
+      - "typed-runtime/**"
+      - "tools/regression/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/bench.yml"
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Commit to compare against (default: the parent of the head)"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUSTC_WRAPPER: ""
+  CARGO_TERM_COLOR: never
+  # Largest instruction increase accepted in any scenario, in percent.
+  LIMIT: "5"
+
+jobs:
+  instructions:
+    name: Instructions against the previous commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install system packages and toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwayland-dev pkg-config valgrind
+          rustup update stable --no-self-update
+      - name: Pick the base commit
+        id: base
+        run: |
+          case "${{ github.event_name }}" in
+            pull_request) base="${{ github.event.pull_request.base.sha }}" ;;
+            push) base="${{ github.event.before }}" ;;
+            *) base="${{ inputs.base }}" ;;
+          esac
+          if [ -z "$base" ] || [ "${base//0/}" = "" ]; then base=$(git rev-parse HEAD^); fi
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+          echo "Comparing $(git rev-parse HEAD) against $base"
+      - name: Measure the head
+        run: python3 tools/regression/check.py measure tools/regression "$RUNNER_TEMP/head.json"
+      - name: Measure the base
+        # The harness only uses the public API, so the head's copy is built
+        # against the base commit's sources.
+        run: |
+          git worktree add "$RUNNER_TEMP/base" "${{ steps.base.outputs.sha }}"
+          cp -r tools/regression "$RUNNER_TEMP/regression-base"
+          rm -rf "$RUNNER_TEMP/regression-base/target"
+          sed -i "s#path = \"../..\"#path = \"$RUNNER_TEMP/base\"#" "$RUNNER_TEMP/regression-base/Cargo.toml"
+          python3 tools/regression/check.py measure "$RUNNER_TEMP/regression-base" "$RUNNER_TEMP/base.json"
+      - name: Compare
+        run: python3 tools/regression/check.py compare "$RUNNER_TEMP/base.json" "$RUNNER_TEMP/head.json" --threshold "$LIMIT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: instructions
+          path: |
+            ${{ runner.temp }}/base.json
+            ${{ runner.temp }}/head.json
+
+  comparison:
+    name: Time against Sycamore and Leptos
+    # Not on pull requests: it takes minutes and only informs.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      REACTIVE_BENCH_LOG: ${{ github.workspace }}/criterion-out
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system packages and toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwayland-dev pkg-config
+          rustup update stable --no-self-update
+      - name: Run the comparison benchmark
+        run: cargo bench --locked --bench comparison -- --warm-up-time 1 --measurement-time 2 --sample-size 20 --noplot
+      - name: Summarize
+        run: python3 tools/regression/summarize.py "$REACTIVE_BENCH_LOG" "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: criterion
+          path: criterion-out
