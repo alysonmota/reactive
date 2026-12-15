@@ -54,7 +54,8 @@ impl Runtime {
     pub fn flush_notification_outstanding(&self) -> bool {
         self.0.notification_outstanding.get()
     }
-    /// Runs on every operation, including clean reads.
+    /// Runs after every operation. Clean reads skip it while no effect waits,
+    /// in which case it could not call the hook.
     #[inline]
     pub(super) fn notify(&self) {
         if self.0.hook_installed.get() {

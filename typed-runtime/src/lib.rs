@@ -825,11 +825,15 @@ impl Runtime {
             {
                 g.work.reads = g.work.reads.saturating_add(1);
             }
-            Ok(Some(value))
+            // A request can only be owed while an effect waits, and the graph
+            // is already open here. Read last: the growth above may allocate.
+            Ok(Some((value, g.has_pending_effects())))
         });
         match fast {
-            Ok(Some(value)) => {
-                self.notify();
+            Ok(Some((value, pending))) => {
+                if pending {
+                    self.notify();
+                }
                 Ok(value)
             }
             Ok(None) => self.read::<T, T, false>(handle, track, |v| *v),
