@@ -827,13 +827,10 @@ impl Runtime {
         // Keep the boundary's overflow contract even though the clean path has
         // no callback and needs no nested notification guard.
         if self.0.notification_depth.get() == usize::MAX {
-            return self.read::<T, T, false>(handle, track, |v| *v);
+            return self.read_slow(handle, track);
         }
         if let Err(error) = self.check(READ) {
-            #[cfg(feature = "diagnostics")]
-            self.count(|w| w.reads = w.reads.saturating_add(1));
-            self.notify();
-            return Err(error);
+            return self.read_copy_failed(error);
         }
         let fast = self.graph(|g| {
             if handle.runtime != self.0.id {
@@ -882,14 +879,24 @@ impl Runtime {
                 }
                 Ok(value)
             }
-            Ok(None) => self.read::<T, T, false>(handle, track, |v| *v),
-            Err(error) => {
-                #[cfg(feature = "diagnostics")]
-                self.count(|w| w.reads = w.reads.saturating_add(1));
-                self.notify();
-                Err(error)
-            }
+            Ok(None) => self.read_slow(handle, track),
+            Err(error) => self.read_copy_failed(error),
         }
+    }
+    #[cold]
+    #[inline(never)]
+    fn read_slow<T: Copy + 'static>(&self, handle: Handle<T>, track: bool) -> Result<T> {
+        self.read::<T, T, false>(handle, track, |v| *v)
+    }
+    /// Failure tail of [`Self::read_copy`], kept out of line so the clean
+    /// read stays small.
+    #[cold]
+    #[inline(never)]
+    fn read_copy_failed<T>(&self, error: Error) -> Result<T> {
+        #[cfg(feature = "diagnostics")]
+        self.count(|w| w.reads = w.reads.saturating_add(1));
+        self.notify();
+        Err(error)
     }
     fn read<T: 'static, R, const CALLBACK: bool>(
         &self,
