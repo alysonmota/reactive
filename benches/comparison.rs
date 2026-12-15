@@ -71,6 +71,8 @@ trait Engine: Sized {
     fn set(&self, signal: Self::Signal, value: u64);
     fn memo(&self, f: impl for<'a> Fn(&Self::View<'a>) -> u64 + 'static) -> Self::Memo;
     fn effect(&self, f: impl for<'a> Fn(&Self::View<'a>) + 'static);
+    /// Reads a memo from the host, outside any callback.
+    fn read_top(&self, memo: Self::Memo) -> u64;
     fn settle(&self);
     fn reset_work(&self) {}
     fn work(&self) -> Option<serde_json::Value> {
@@ -117,6 +119,9 @@ impl Engine for Local {
                 rt.effect_infallible(move |rt| f(&RuntimeView(rt)))
             })
             .unwrap();
+    }
+    fn read_top(&self, memo: Self::Memo) -> u64 {
+        memo.try_get_copy(&self.runtime).unwrap()
     }
     fn settle(&self) {
         let report = self.runtime.flush(Default::default()).unwrap();
@@ -191,6 +196,9 @@ impl Engine for Typed {
             })
             .unwrap();
     }
+    fn read_top(&self, memo: Self::Memo) -> u64 {
+        self.runtime.get(memo).unwrap()
+    }
     fn settle(&self) {
         self.runtime.flush().unwrap();
     }
@@ -244,6 +252,9 @@ impl Engine for Sycamore {
             .unwrap()
             .run_in(|| sycamore_reactive::create_effect(move || f(&SycamoreView)));
     }
+    fn read_top(&self, memo: Self::Memo) -> u64 {
+        memo.get()
+    }
     fn settle(&self) {}
 }
 impl Drop for Sycamore {
@@ -277,6 +288,9 @@ impl Engine for Leptos {
     }
     fn effect(&self, f: impl for<'a> Fn(&Self::View<'a>) + 'static) {
         leptos_reactive::create_render_effect(move |_| f(&LeptosView));
+    }
+    fn read_top(&self, memo: Self::Memo) -> u64 {
+        memo.get()
     }
     fn settle(&self) {}
 }
@@ -422,12 +436,7 @@ fn signals<E: Engine>(c: &mut Criterion) {
 }
 
 fn graphs<E: Engine + 'static>(c: &mut Criterion) {
-    for shape in [
-        Shape::Chain,
-        Shape::Diamond,
-        Shape::FanOut,
-        Shape::Conditional,
-    ] {
+    for shape in SHAPES {
         let mut group = c.benchmark_group(format!("{}_write_to_observed", shape.name()));
         for size in [8, 64, 256] {
             // Independent correctness preflight; counters stay out of timed closures.
@@ -441,6 +450,62 @@ fn graphs<E: Engine + 'static>(c: &mut Criterion) {
                     value = value.wrapping_add(1);
                     black_box(graph.step(black_box(value)))
                 })
+            });
+        }
+        group.finish();
+    }
+}
+
+const SHAPES: [Shape; 4] = [
+    Shape::Chain,
+    Shape::Diamond,
+    Shape::FanOut,
+    Shape::Conditional,
+];
+
+/// A clean memo read, and a pull through a chain nobody observes: the write
+/// invalidates, the host's read recomputes.
+fn memos<E: Engine + 'static>(c: &mut Criterion) {
+    let engine = E::new();
+    let input = engine.signal(0);
+    let memo = engine.memo(move |e| e.get(input) + 1);
+    assert_eq!(engine.read_top(memo), 1);
+    c.bench_function(&format!("memo_read/{}", E::NAME), |b| {
+        b.iter(|| black_box(engine.read_top(black_box(memo))))
+    });
+    drop(engine);
+    let mut group = c.benchmark_group("lazy_chain_write_read");
+    for size in [8, 64, 256] {
+        let engine = E::new();
+        let input = engine.signal(0);
+        let mut tail = engine.memo(move |e| e.get(input) + 1);
+        for _ in 1..size {
+            let previous = tail;
+            tail = engine.memo(move |e| e.read(previous) + 1);
+        }
+        for value in 1..=4 {
+            engine.set(input, value);
+            assert_eq!(engine.read_top(tail), value + size as u64);
+        }
+        let mut value = 0_u64;
+        group.bench_with_input(BenchmarkId::new(E::NAME, size), &size, |b, _| {
+            b.iter(|| {
+                value = value.wrapping_add(1);
+                engine.set(input, black_box(value));
+                black_box(engine.read_top(tail))
+            })
+        });
+    }
+    group.finish();
+}
+
+/// Builds a graph with its effects, runs it once and disposes everything.
+fn lifecycle<E: Engine + 'static>(c: &mut Criterion) {
+    for shape in SHAPES {
+        let mut group = c.benchmark_group(format!("{}_create_dispose", shape.name()));
+        for size in [8, 64] {
+            group.bench_with_input(BenchmarkId::new(E::NAME, size), &size, |b, &size| {
+                b.iter(|| drop(black_box(Graph::<E>::new::<false>(shape, size))))
             });
         }
         group.finish();
@@ -462,9 +527,17 @@ fn comparison(c: &mut Criterion) {
     graphs::<Local>(c);
     graphs::<Sycamore>(c);
     graphs::<Leptos>(c);
+    memos::<Local>(c);
+    memos::<Sycamore>(c);
+    memos::<Leptos>(c);
+    lifecycle::<Local>(c);
+    lifecycle::<Sycamore>(c);
+    lifecycle::<Leptos>(c);
     if std::env::var_os("REACTIVE_TYPED_PROTOTYPE").is_some() {
         signals::<Typed>(c);
         graphs::<Typed>(c);
+        memos::<Typed>(c);
+        lifecycle::<Typed>(c);
         cut::<Local>(c);
         cut::<Typed>(c);
         cut::<Sycamore>(c);
