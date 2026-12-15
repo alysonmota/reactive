@@ -32,6 +32,11 @@ pub struct FlushReport {
     pub has_pending_effects: bool,
     pub failure: Option<Rc<Error>>,
 }
+impl Graph {
+    pub(super) fn has_pending_effects(&self) -> bool {
+        self.pending_live != 0 || self.current_live != 0
+    }
+}
 pub(super) fn enqueue(g: &mut Graph, key: Key) {
     let Ok(h) = header_mut(g, key) else {
         return;
@@ -132,7 +137,7 @@ impl Runtime {
         self.user(|| f.1.take().unwrap()(self))
     }
     pub fn has_pending_effects(&self) -> bool {
-        self.graph(|g| g.pending_live != 0 || g.current_live != 0)
+        self.graph(|g| g.has_pending_effects())
     }
     pub fn flush_with(&self, options: FlushOptions) -> Result<FlushReport> {
         self.boundary(|| self.flush_inner(options))

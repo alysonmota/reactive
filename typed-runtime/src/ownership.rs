@@ -224,7 +224,7 @@ struct Retired {
 
 // Called only with graph access, never calls user code or drops a payload.
 fn detach_node(g: &mut Graph, key: Key) -> Cold {
-    let c = g.cold[key.index as usize].take().unwrap();
+    let mut c = g.cold[key.index as usize].take().unwrap();
     if c.scope_deferred && owner(g, c.owner).is_ok() {
         remove_child(g, c.owner, c.scope_position, Child::Deferred(key));
     }
@@ -249,6 +249,7 @@ fn detach_node(g: &mut Graph, key: Key) -> Cold {
         }
     }
     drain_marks(g);
+    g.spare.recycle(&mut c);
     c
 }
 // Mark the entire subtree unavailable before extraction or any callback.

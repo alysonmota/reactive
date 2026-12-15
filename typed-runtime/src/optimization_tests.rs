@@ -639,3 +639,45 @@ fn primitive_and_user_comparators_publish_identically() {
         r.shutdown().unwrap();
     }
 }
+
+#[test]
+fn disposed_nodes_hand_their_lists_to_new_ones() {
+    let (r, o) = pair();
+    let s = signal(&r, o, 1);
+    let build = |count: usize| {
+        let owner = r.with_owner(o, |r| r.create_owner(o)).unwrap();
+        let nodes: Vec<_> = (0..count)
+            .map(|_| {
+                let m = memo(&r, owner, move |r| r.get(s));
+                effect(&r, owner, move |r| r.get(m).map(drop));
+                m
+            })
+            .collect();
+        r.flush().unwrap();
+        for m in nodes {
+            assert_eq!(r.get(m), Ok(1));
+        }
+        r.verify_invariants().unwrap();
+        owner
+    };
+    let spare = || r.graph(|g| (g.spare.sources.len(), g.spare.observers.len()));
+
+    r.dispose_owner(build(8)).unwrap();
+    let (sources, observers) = spare();
+    // Experimental inline sources never allocate, so none are kept.
+    if cfg!(not(feature = "experimental-inline-reads")) {
+        assert_eq!(sources, 16);
+    }
+    assert_eq!(observers, 8);
+
+    let owner = build(8);
+    assert_eq!(spare(), (0, 0));
+    r.dispose_owner(owner).unwrap();
+    assert_eq!(spare(), (sources, observers));
+
+    r.dispose_owner(build(SPARE_LISTS + 8)).unwrap();
+    let (sources, observers) = spare();
+    assert!(sources <= SPARE_LISTS);
+    assert!(observers <= SPARE_LISTS);
+    r.verify_invariants().unwrap();
+}

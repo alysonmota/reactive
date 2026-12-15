@@ -470,6 +470,7 @@ older Miri source hashes do not attest this revision.
   is reused after an allocator callback. The slow path remains for dirty,
   uninitialized or active nodes; Clone/borrow callbacks retain the old guarded
   protocol. Clean reads and recoverable errors still finish host notification;
+  a clean read skips it only while no effect waits, when it could not call the hook;
   notification-depth overflow is not bypassed.
 - `evaluation::Session` replaces recursive committed-source traversal. The
   runtime retains ONE Vec of scalar Frames. A nested session remembers its
