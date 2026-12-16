@@ -248,7 +248,9 @@ fn detach_node(g: &mut Graph, key: Key) -> Cold {
             g.marks.push((observer.key, State::Dirty));
         }
     }
-    drain_marks(g);
+    if !g.marks.is_empty() {
+        drain_marks(g);
+    }
     g.spare.recycle(&mut c);
     c
 }
