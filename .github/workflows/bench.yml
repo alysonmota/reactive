@@ -81,8 +81,7 @@ jobs:
 
   comparison:
     name: Time against Sycamore and Leptos
-    # Not on pull requests: it takes minutes and only informs.
-    # TEMPORARY: runs on pull requests to test the job
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
