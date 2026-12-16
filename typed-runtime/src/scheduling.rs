@@ -93,6 +93,9 @@ impl Drop for Flush<'_> {
         // Failure/panic: clear current tickets without dropping user resources.
         // Dirty nodes are not made Clean, and poison prevents another flush.
         self.0.graph(|g| {
+            if g.current.is_empty() {
+                return;
+            }
             let current = std::mem::take(&mut g.current);
             for &key in &current {
                 if header(g, key).is_ok_and(|h| h.queue == 2) {
@@ -190,13 +193,16 @@ impl Runtime {
                 for &key in &g.current {
                     g.hot[key.index as usize].queue = 2;
                 }
-                let mut current = std::mem::take(&mut g.current);
-                current.sort_unstable_by_key(|key| {
-                    let h = &g.hot[key.index as usize];
-                    let c = g.cold[key.index as usize].as_ref().unwrap();
-                    (ownership::owner(g, c.owner).unwrap().depth, h.sequence)
-                });
-                g.current = current;
+                // A single ticket is already in order.
+                if g.current.len() > 1 {
+                    let mut current = std::mem::take(&mut g.current);
+                    current.sort_unstable_by_key(|key| {
+                        let h = &g.hot[key.index as usize];
+                        let c = g.cold[key.index as usize].as_ref().unwrap();
+                        (ownership::owner(g, c.owner).unwrap().depth, h.sequence)
+                    });
+                    g.current = current;
+                }
                 Ok(g.current.len())
             });
             let count = match opened {
@@ -210,8 +216,11 @@ impl Runtime {
             #[cfg(feature = "topology-diagnostics")]
             let _topology_round = topology::begin_round(self);
             for i in 0..count {
-                let key = self.graph(|g| g.current[i]);
-                if !self.graph(|g| header(g, key).is_ok_and(|h| h.queue == 2)) {
+                let (key, queued) = self.graph(|g| {
+                    let key = g.current[i];
+                    (key, header(g, key).is_ok_and(|h| h.queue == 2))
+                });
+                if !queued {
                     continue;
                 }
                 report.processed_effects += 1;
