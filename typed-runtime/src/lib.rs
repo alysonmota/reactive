@@ -349,7 +349,14 @@ impl<T, C> Node<T, C> {
 struct Spare {
     sources: Vec<Sources>,
     observers: Vec<Vec<Observer>>,
+    /// Emptied buffers that carried retired nodes out of the graph.
+    retired: Vec<Vec<Cold>>,
+    /// Work lists of the last disposal, kept so the next one allocates none.
+    detach: ownership::DetachScratch,
 }
+/// Retired-node buffers kept, and the largest kept (in nodes).
+const SPARE_BUFFERS: usize = 4;
+const SPARE_BUFFER_NODES: usize = 4096;
 /// Lists kept of each kind, and the only size kept: the one a first push makes.
 const SPARE_LISTS: usize = 1024;
 const SPARE_CAPACITY: usize = 4;
@@ -370,6 +377,30 @@ impl Spare {
         if list.capacity() == SPARE_CAPACITY && self.observers.len() < SPARE_LISTS {
             list.clear();
             self.observers.push(std::mem::take(list));
+        }
+    }
+    /// A buffer for `len` retired nodes, reusing one still warm in cache
+    /// instead of taking fresh memory for every disposal.
+    fn retired_buffer(&mut self, len: usize) -> Vec<Cold> {
+        match self.retired.pop() {
+            Some(mut buffer) => {
+                buffer.reserve(len);
+                buffer
+            }
+            None => Vec::with_capacity(len),
+        }
+    }
+    /// Keeps an emptied buffer, or hands it back to be freed once the graph is
+    /// no longer borrowed.
+    fn keep_retired_buffer(&mut self, buffer: Vec<Cold>) -> Option<Vec<Cold>> {
+        debug_assert!(buffer.is_empty());
+        if buffer.capacity() == 0 {
+            None
+        } else if buffer.capacity() <= SPARE_BUFFER_NODES && self.retired.len() < SPARE_BUFFERS {
+            self.retired.push(buffer);
+            None
+        } else {
+            Some(buffer)
         }
     }
     /// The read list for a new node of `kind`. Signals read nothing.

@@ -217,7 +217,7 @@ impl Drop for Context<'_> {
         self.rt.0.pending_owner.set(self.pending_owner);
     }
 }
-struct Retired {
+pub(super) struct Retired {
     owner: Owner,
     nodes: Vec<Cold>,
 }
@@ -254,36 +254,58 @@ fn detach_node(g: &mut Graph, key: Key) -> Cold {
     g.spare.recycle(&mut c);
     c
 }
+/// Work lists of a disposal, reused by the next one.
+#[derive(Default)]
+pub(super) struct DetachScratch {
+    ids: Vec<Key>,
+    ranges: Vec<(usize, usize)>,
+    retired: Vec<Retired>,
+}
+impl DetachScratch {
+    /// Takes the emptied `retired` list back after a disposal, or hands it back
+    /// to be freed once the graph is no longer borrowed.
+    pub(super) fn keep(&mut self, retired: Vec<Retired>) -> Option<Vec<Retired>> {
+        debug_assert!(retired.is_empty());
+        if self.retired.capacity() == 0 && retired.capacity() != 0 {
+            self.retired = retired;
+            None
+        } else if retired.capacity() == 0 {
+            None
+        } else {
+            Some(retired)
+        }
+    }
+}
 // Mark the entire subtree unavailable before extraction or any callback.
 fn detach(g: &mut Graph, roots: &[Key]) -> Vec<Retired> {
-    let mut groups = Vec::new();
+    let mut scratch = std::mem::take(&mut g.spare.detach);
     for &root in roots {
         if owner(g, root).is_err() {
             continue;
         }
-        let mut ids = vec![root];
-        let mut i = 0;
-        while i < ids.len() {
-            let o = owner(g, ids[i]).unwrap();
-            ids.extend(o.children.iter().filter_map(|c| match c {
+        let start = scratch.ids.len();
+        scratch.ids.push(root);
+        let mut i = start;
+        while i < scratch.ids.len() {
+            let o = owner(g, scratch.ids[i]).unwrap();
+            scratch.ids.extend(o.children.iter().filter_map(|c| match c {
                 Child::Physical(key) => Some(*key),
                 Child::Deferred(_) => None,
             }));
             i += 1;
         }
-        groups.push(ids);
+        scratch.ranges.push((start, scratch.ids.len()));
     }
-    for ids in &groups {
-        for &id in ids {
-            for i in 0..owner(g, id).unwrap().nodes.len() {
-                let node = owner(g, id).unwrap().nodes[i];
-                g.hot[node.index as usize].alive = false;
-            }
+    for &id in &scratch.ids {
+        for i in 0..owner(g, id).unwrap().nodes.len() {
+            let node = owner(g, id).unwrap().nodes[i];
+            g.hot[node.index as usize].alive = false;
         }
     }
-    let mut retired = Vec::new();
-    for ids in groups {
-        for id in ids.into_iter().rev() {
+    let mut retired = std::mem::take(&mut scratch.retired);
+    for &(start, end) in &scratch.ranges {
+        for index in (start..end).rev() {
+            let id = scratch.ids[index];
             let slot = &mut g.owners[id.index as usize];
             let o = slot.value.take().unwrap();
             if let Some(n) = slot.generation.checked_add(1) {
@@ -298,10 +320,16 @@ fn detach(g: &mut Graph, roots: &[Key]) -> Vec<Retired> {
                     owner_mut(g, moved).unwrap().position = o.position;
                 }
             }
-            let nodes = o.nodes.iter().map(|&node| detach_node(g, node)).collect();
+            let mut nodes = g.spare.retired_buffer(o.nodes.len());
+            for &node in &o.nodes {
+                nodes.push(detach_node(g, node));
+            }
             retired.push(Retired { owner: o, nodes });
         }
     }
+    scratch.ids.clear();
+    scratch.ranges.clear();
+    g.spare.detach = scratch;
     retired
 }
 
@@ -551,7 +579,8 @@ impl Runtime {
         let _reader = ReaderRuntime::enter(None);
         let mut panic = None;
         let mut error = None;
-        for mut r in retired {
+        let mut retired = retired;
+        for mut r in retired.drain(..) {
             while let Some(mut callback) = r.owner.cleanups.pop() {
                 match catch_unwind(AssertUnwindSafe(|| callback(self))) {
                     Ok(Ok(())) => (),
@@ -568,10 +597,15 @@ impl Runtime {
                 }
                 capture_drop_with(|| self.retire(callback), &mut panic);
             }
-            for c in r.nodes {
+            let mut nodes = r.nodes;
+            for c in nodes.drain(..) {
                 capture_drop_with(|| self.retire(Owned(c, Some(self))), &mut panic);
             }
+            let unkept = self.graph(|g| g.spare.keep_retired_buffer(nodes));
+            drop(unkept);
         }
+        let unkept = self.graph(|g| g.spare.detach.keep(retired));
+        drop(unkept);
         if let Some(p) = panic {
             resume_unwind(p);
         }
