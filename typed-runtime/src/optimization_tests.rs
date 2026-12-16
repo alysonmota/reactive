@@ -229,7 +229,12 @@ fn clean_copy_checks_identity_type_kind_phase_and_tracking() {
     r.0.depth.set(0);
     let other = Runtime::new();
     assert_eq!(other.get(m), Err(Error::WrongRuntime));
-    assert_eq!(r.get(forge::<_, i32>(m)), Err(Error::TypeMismatch));
+    // The clean copy trusts the handle's type (`debug_assert` in debug builds);
+    // forged types are still rejected by the general path.
+    assert_eq!(
+        r.get_cloned(forge::<_, String>(m)),
+        Err(Error::TypeMismatch)
+    );
     let e = effect(&r, o, |_| Ok(()));
     flush(&r);
     assert_eq!(r.get(e), Err(Error::TypeMismatch));

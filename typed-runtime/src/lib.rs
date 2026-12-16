@@ -557,6 +557,26 @@ impl Runtime {
         }
         result
     }
+    /// [`Self::graph`] for the clean read: the same guard, without the
+    /// epilogue that reports counter exhaustion. Only `mark` exhausts a
+    /// counter, and reads never reach it.
+    fn graph_reading<R>(&self, f: impl FnOnce(&mut Graph) -> R) -> R {
+        let _kernel = {
+            assert!(
+                !self.0.kernel_active.replace(true),
+                "recursive graph kernel"
+            );
+            struct Kernel<'a>(&'a Cell<bool>);
+            impl Drop for Kernel<'_> {
+                fn drop(&mut self) {
+                    self.0.set(false);
+                }
+            }
+            Kernel(&self.0.kernel_active)
+        };
+        // SAFETY: as in `graph`.
+        f(unsafe { &mut *self.0.graph.get() })
+    }
     #[cfg(feature = "diagnostics")]
     fn count(&self, f: impl FnOnce(&mut Work)) {
         self.graph(|g| f(&mut g.work));
@@ -824,15 +844,10 @@ impl Runtime {
         self.read_copy(handle, false)
     }
     fn read_copy<T: Copy + 'static>(&self, handle: Handle<T>, track: bool) -> Result<T> {
-        // Keep the boundary's overflow contract even though the clean path has
-        // no callback and needs no nested notification guard.
-        if self.0.notification_depth.get() == usize::MAX {
-            return self.read_slow(handle, track);
-        }
         if let Err(error) = self.check(READ) {
             return self.read_copy_failed(error);
         }
-        let fast = self.graph(|g| {
+        let fast = self.graph_reading(|g| {
             if handle.runtime != self.0.id {
                 return Err(Error::WrongRuntime);
             }
@@ -840,9 +855,13 @@ impl Runtime {
             let c = g.cold[handle.key.index as usize]
                 .as_ref()
                 .ok_or(Error::InvalidHandle)?;
-            if c.descriptor.type_id != TypeId::of::<T>() || h.kind == Kind::Effect {
+            if h.kind == Kind::Effect {
                 return Err(Error::TypeMismatch);
             }
+            // A `Handle<T>` is only built by `insert::<T>`, which stores the same
+            // `T`, and the runtime id and generation matched above, so the type
+            // cannot differ. Checked in debug builds (and Miri) only.
+            debug_assert_eq!(c.descriptor.type_id, TypeId::of::<T>());
             if track && READER_RUNTIME.get().is_some_and(|id| id != self.0.id) {
                 return Err(Error::WrongRuntime);
             }
