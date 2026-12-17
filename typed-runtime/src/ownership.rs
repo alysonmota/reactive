@@ -276,6 +276,34 @@ impl DetachScratch {
         }
     }
 }
+/// Takes an owner out of its slot and its parent (or the roots), retiring its
+/// key. Its nodes and cleanups are left for the caller.
+fn unlink_owner(g: &mut Graph, id: Key) -> Owner {
+    let slot = &mut g.owners[id.index as usize];
+    let o = slot.value.take().unwrap();
+    if let Some(n) = slot.generation.checked_add(1) {
+        slot.generation = n;
+        g.owner_free.push(id.index);
+    }
+    if let Some(p) = o.parent {
+        remove_child(g, p, o.position, Child::Physical(id));
+    } else {
+        assert_eq!(g.roots.swap_remove(o.position), id);
+        if let Some(moved) = g.roots.get(o.position).copied() {
+            owner_mut(g, moved).unwrap().position = o.position;
+        }
+    }
+    o
+}
+/// Result of looking at an owner before disposing of it.
+enum Leaf {
+    /// Already disposed: nothing to do.
+    Gone,
+    /// Held nothing, so it was unlinked with no work to run.
+    Removed(Owner),
+    /// Has children, nodes or cleanups and needs the full disposal.
+    Full,
+}
 // Mark the entire subtree unavailable before extraction or any callback.
 fn detach(g: &mut Graph, roots: &[Key]) -> Vec<Retired> {
     let mut scratch = std::mem::take(&mut g.spare.detach);
@@ -288,10 +316,12 @@ fn detach(g: &mut Graph, roots: &[Key]) -> Vec<Retired> {
         let mut i = start;
         while i < scratch.ids.len() {
             let o = owner(g, scratch.ids[i]).unwrap();
-            scratch.ids.extend(o.children.iter().filter_map(|c| match c {
-                Child::Physical(key) => Some(*key),
-                Child::Deferred(_) => None,
-            }));
+            scratch
+                .ids
+                .extend(o.children.iter().filter_map(|c| match c {
+                    Child::Physical(key) => Some(*key),
+                    Child::Deferred(_) => None,
+                }));
             i += 1;
         }
         scratch.ranges.push((start, scratch.ids.len()));
@@ -306,20 +336,7 @@ fn detach(g: &mut Graph, roots: &[Key]) -> Vec<Retired> {
     for &(start, end) in &scratch.ranges {
         for index in (start..end).rev() {
             let id = scratch.ids[index];
-            let slot = &mut g.owners[id.index as usize];
-            let o = slot.value.take().unwrap();
-            if let Some(n) = slot.generation.checked_add(1) {
-                slot.generation = n;
-                g.owner_free.push(id.index);
-            }
-            if let Some(p) = o.parent {
-                remove_child(g, p, o.position, Child::Physical(id));
-            } else {
-                assert_eq!(g.roots.swap_remove(o.position), id);
-                if let Some(moved) = g.roots.get(o.position).copied() {
-                    owner_mut(g, moved).unwrap().position = o.position;
-                }
-            }
+            let o = unlink_owner(g, id);
             let mut nodes = g.spare.retired_buffer(o.nodes.len());
             for &node in &o.nodes {
                 nodes.push(detach_node(g, node));
@@ -432,9 +449,23 @@ impl Runtime {
             return Err(Error::WrongRuntime);
         }
         self.next_disposal_depth()?;
-        // Repeated disposal of an invalidated owner is harmless.
-        if self.resolve_owner(h).is_err() {
-            return Ok(());
+        // An owner holding nothing has no callbacks or drops to run, so it
+        // skips the detach/drain machinery. Repeated disposal of an
+        // invalidated owner is harmless.
+        let leaf = self.graph(|g| match owner(g, h.key) {
+            Err(_) => Leaf::Gone,
+            Ok(o) if o.children.is_empty() && o.nodes.is_empty() && o.cleanups.is_empty() => {
+                Leaf::Removed(unlink_owner(g, h.key))
+            }
+            Ok(_) => Leaf::Full,
+        });
+        match leaf {
+            Leaf::Gone => return Ok(()),
+            Leaf::Removed(o) => {
+                drop(o);
+                return Ok(());
+            }
+            Leaf::Full => (),
         }
         let retired = self.graph(|g| detach(g, &[h.key]));
         self.drain_owners(retired)
