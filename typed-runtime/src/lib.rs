@@ -353,6 +353,9 @@ struct Spare {
     retired: Vec<Vec<Cold>>,
     /// Work lists of the last disposal, kept so the next one allocates none.
     detach: ownership::DetachScratch,
+    /// Emptied child and node lists of disposed owners, for the next owners.
+    owner_children: Vec<Vec<ownership::Child>>,
+    owner_nodes: Vec<Vec<Key>>,
 }
 /// Retired-node buffers kept, and the largest kept (in nodes).
 const SPARE_BUFFERS: usize = 4;
@@ -360,6 +363,9 @@ const SPARE_BUFFER_NODES: usize = 4096;
 /// Lists kept of each kind, and the only size kept: the one a first push makes.
 const SPARE_LISTS: usize = 1024;
 const SPARE_CAPACITY: usize = 4;
+/// Owner lists kept of each kind, and the largest kept (in entries).
+const SPARE_OWNER_LISTS: usize = 64;
+const SPARE_OWNER_LIST_LEN: usize = 16;
 impl Spare {
     /// Takes the lists of a node that is going away. Nothing is freed here: the
     /// graph is borrowed and the allocator may reenter the runtime.

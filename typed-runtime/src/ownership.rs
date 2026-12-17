@@ -48,7 +48,7 @@ fn defer_execution(g: &mut Graph, key: Key, parent: Key) -> Result<()> {
     Ok(())
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Child {
+pub(super) enum Child {
     Physical(Key),
     Deferred(Key),
 }
@@ -166,8 +166,8 @@ fn insert_at(g: &mut Graph, parent: Option<Key>, reserved: Option<usize>) -> Res
         parent,
         position,
         depth,
-        children: Vec::new(),
-        nodes: Vec::new(),
+        children: g.spare.owner_children.pop().unwrap_or_default(),
+        nodes: g.spare.owner_nodes.pop().unwrap_or_default(),
         cleanups: Vec::new(),
     });
     let key = Key {
@@ -632,8 +632,26 @@ impl Runtime {
             for c in nodes.drain(..) {
                 capture_drop_with(|| self.retire(Owned(c, Some(self))), &mut panic);
             }
-            let unkept = self.graph(|g| g.spare.keep_retired_buffer(nodes));
+            let mut owner = r.owner;
+            let unkept = self.graph(|g| {
+                owner.children.clear();
+                owner.nodes.clear();
+                let list = &mut owner.children;
+                if (1..=SPARE_OWNER_LIST_LEN).contains(&list.capacity())
+                    && g.spare.owner_children.len() < SPARE_OWNER_LISTS
+                {
+                    g.spare.owner_children.push(std::mem::take(list));
+                }
+                let list = &mut owner.nodes;
+                if (1..=SPARE_OWNER_LIST_LEN).contains(&list.capacity())
+                    && g.spare.owner_nodes.len() < SPARE_OWNER_LISTS
+                {
+                    g.spare.owner_nodes.push(std::mem::take(list));
+                }
+                g.spare.keep_retired_buffer(nodes)
+            });
             drop(unkept);
+            drop(owner);
         }
         let unkept = self.graph(|g| g.spare.detach.keep(retired));
         drop(unkept);

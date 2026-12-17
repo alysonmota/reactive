@@ -710,3 +710,21 @@ fn disposing_an_empty_owner_unlinks_it_and_invalidates_its_handle() {
     r.dispose_owner(root).unwrap();
     assert_eq!(r.owner_count(), 0);
 }
+
+#[test]
+fn owners_built_from_recycled_lists_start_empty_and_stay_independent() {
+    let r = Runtime::new();
+    let root = r.create_root().unwrap();
+    for round in 0..8u64 {
+        let o = r.create_owner(root).unwrap();
+        let kids: Vec<_> = (0..3).map(|_| r.create_owner(o).unwrap()).collect();
+        let sigs: Vec<_> = (0..3)
+            .map(|i| r.with_owner(o, |r| r.signal(round + i)).unwrap())
+            .collect();
+        assert_eq!(r.owner_count(), 5);
+        r.dispose_owner(o).unwrap();
+        assert_eq!(r.owner_count(), 1);
+        assert!(kids.iter().all(|k| r.validate_owner(*k).is_err()));
+        assert!(sigs.iter().all(|s| r.get(*s).is_err()));
+    }
+}
