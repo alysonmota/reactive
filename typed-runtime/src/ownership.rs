@@ -48,7 +48,7 @@ fn defer_execution(g: &mut Graph, key: Key, parent: Key) -> Result<()> {
     Ok(())
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Child {
+pub(super) enum Child {
     Physical(Key),
     Deferred(Key),
 }
@@ -166,8 +166,8 @@ fn insert_at(g: &mut Graph, parent: Option<Key>, reserved: Option<usize>) -> Res
         parent,
         position,
         depth,
-        children: Vec::new(),
-        nodes: Vec::new(),
+        children: g.spare.owner_children.pop().unwrap_or_default(),
+        nodes: g.spare.owner_nodes.pop().unwrap_or_default(),
         cleanups: Vec::new(),
     });
     let key = Key {
@@ -217,7 +217,7 @@ impl Drop for Context<'_> {
         self.rt.0.pending_owner.set(self.pending_owner);
     }
 }
-struct Retired {
+pub(super) struct Retired {
     owner: Owner,
     nodes: Vec<Cold>,
 }
@@ -254,54 +254,99 @@ fn detach_node(g: &mut Graph, key: Key) -> Cold {
     g.spare.recycle(&mut c);
     c
 }
+/// Work lists of a disposal, reused by the next one.
+#[derive(Default)]
+pub(super) struct DetachScratch {
+    ids: Vec<Key>,
+    ranges: Vec<(usize, usize)>,
+    retired: Vec<Retired>,
+}
+impl DetachScratch {
+    /// Takes the emptied `retired` list back after a disposal, or hands it back
+    /// to be freed once the graph is no longer borrowed.
+    pub(super) fn keep(&mut self, retired: Vec<Retired>) -> Option<Vec<Retired>> {
+        debug_assert!(retired.is_empty());
+        if self.retired.capacity() == 0 && retired.capacity() != 0 {
+            self.retired = retired;
+            None
+        } else if retired.capacity() == 0 {
+            None
+        } else {
+            Some(retired)
+        }
+    }
+}
+/// Takes an owner out of its slot and its parent (or the roots), retiring its
+/// key. Its nodes and cleanups are left for the caller.
+fn unlink_owner(g: &mut Graph, id: Key) -> Owner {
+    let slot = &mut g.owners[id.index as usize];
+    let o = slot.value.take().unwrap();
+    if let Some(n) = slot.generation.checked_add(1) {
+        slot.generation = n;
+        g.owner_free.push(id.index);
+    }
+    if let Some(p) = o.parent {
+        remove_child(g, p, o.position, Child::Physical(id));
+    } else {
+        assert_eq!(g.roots.swap_remove(o.position), id);
+        if let Some(moved) = g.roots.get(o.position).copied() {
+            owner_mut(g, moved).unwrap().position = o.position;
+        }
+    }
+    o
+}
+/// Result of looking at an owner before disposing of it.
+enum Leaf {
+    /// Already disposed: nothing to do.
+    Gone,
+    /// Held nothing, so it was unlinked with no work to run.
+    Removed(Owner),
+    /// Has children, nodes or cleanups and needs the full disposal.
+    Full,
+}
 // Mark the entire subtree unavailable before extraction or any callback.
 fn detach(g: &mut Graph, roots: &[Key]) -> Vec<Retired> {
-    let mut groups = Vec::new();
+    let mut scratch = std::mem::take(&mut g.spare.detach);
     for &root in roots {
         if owner(g, root).is_err() {
             continue;
         }
-        let mut ids = vec![root];
-        let mut i = 0;
-        while i < ids.len() {
-            let o = owner(g, ids[i]).unwrap();
-            ids.extend(o.children.iter().filter_map(|c| match c {
-                Child::Physical(key) => Some(*key),
-                Child::Deferred(_) => None,
-            }));
+        let start = scratch.ids.len();
+        scratch.ids.push(root);
+        let mut i = start;
+        while i < scratch.ids.len() {
+            let o = owner(g, scratch.ids[i]).unwrap();
+            scratch
+                .ids
+                .extend(o.children.iter().filter_map(|c| match c {
+                    Child::Physical(key) => Some(*key),
+                    Child::Deferred(_) => None,
+                }));
             i += 1;
         }
-        groups.push(ids);
+        scratch.ranges.push((start, scratch.ids.len()));
     }
-    for ids in &groups {
-        for &id in ids {
-            for i in 0..owner(g, id).unwrap().nodes.len() {
-                let node = owner(g, id).unwrap().nodes[i];
-                g.hot[node.index as usize].alive = false;
-            }
+    for &id in &scratch.ids {
+        for i in 0..owner(g, id).unwrap().nodes.len() {
+            let node = owner(g, id).unwrap().nodes[i];
+            g.hot[node.index as usize].alive = false;
         }
     }
-    let mut retired = Vec::new();
-    for ids in groups {
-        for id in ids.into_iter().rev() {
-            let slot = &mut g.owners[id.index as usize];
-            let o = slot.value.take().unwrap();
-            if let Some(n) = slot.generation.checked_add(1) {
-                slot.generation = n;
-                g.owner_free.push(id.index);
+    let mut retired = std::mem::take(&mut scratch.retired);
+    for &(start, end) in &scratch.ranges {
+        for index in (start..end).rev() {
+            let id = scratch.ids[index];
+            let o = unlink_owner(g, id);
+            let mut nodes = g.spare.retired_buffer(o.nodes.len());
+            for &node in &o.nodes {
+                nodes.push(detach_node(g, node));
             }
-            if let Some(p) = o.parent {
-                remove_child(g, p, o.position, Child::Physical(id));
-            } else {
-                assert_eq!(g.roots.swap_remove(o.position), id);
-                if let Some(moved) = g.roots.get(o.position).copied() {
-                    owner_mut(g, moved).unwrap().position = o.position;
-                }
-            }
-            let nodes = o.nodes.iter().map(|&node| detach_node(g, node)).collect();
             retired.push(Retired { owner: o, nodes });
         }
     }
+    scratch.ids.clear();
+    scratch.ranges.clear();
+    g.spare.detach = scratch;
     retired
 }
 
@@ -404,9 +449,23 @@ impl Runtime {
             return Err(Error::WrongRuntime);
         }
         self.next_disposal_depth()?;
-        // Repeated disposal of an invalidated owner is harmless.
-        if self.resolve_owner(h).is_err() {
-            return Ok(());
+        // An owner holding nothing has no callbacks or drops to run, so it
+        // skips the detach/drain machinery. Repeated disposal of an
+        // invalidated owner is harmless.
+        let leaf = self.graph(|g| match owner(g, h.key) {
+            Err(_) => Leaf::Gone,
+            Ok(o) if o.children.is_empty() && o.nodes.is_empty() && o.cleanups.is_empty() => {
+                Leaf::Removed(unlink_owner(g, h.key))
+            }
+            Ok(_) => Leaf::Full,
+        });
+        match leaf {
+            Leaf::Gone => return Ok(()),
+            Leaf::Removed(o) => {
+                drop(o);
+                return Ok(());
+            }
+            Leaf::Full => (),
         }
         let retired = self.graph(|g| detach(g, &[h.key]));
         self.drain_owners(retired)
@@ -551,7 +610,8 @@ impl Runtime {
         let _reader = ReaderRuntime::enter(None);
         let mut panic = None;
         let mut error = None;
-        for mut r in retired {
+        let mut retired = retired;
+        for mut r in retired.drain(..) {
             while let Some(mut callback) = r.owner.cleanups.pop() {
                 match catch_unwind(AssertUnwindSafe(|| callback(self))) {
                     Ok(Ok(())) => (),
@@ -568,10 +628,33 @@ impl Runtime {
                 }
                 capture_drop_with(|| self.retire(callback), &mut panic);
             }
-            for c in r.nodes {
+            let mut nodes = r.nodes;
+            for c in nodes.drain(..) {
                 capture_drop_with(|| self.retire(Owned(c, Some(self))), &mut panic);
             }
+            let mut owner = r.owner;
+            let unkept = self.graph(|g| {
+                owner.children.clear();
+                owner.nodes.clear();
+                let list = &mut owner.children;
+                if (1..=SPARE_OWNER_LIST_LEN).contains(&list.capacity())
+                    && g.spare.owner_children.len() < SPARE_OWNER_LISTS
+                {
+                    g.spare.owner_children.push(std::mem::take(list));
+                }
+                let list = &mut owner.nodes;
+                if (1..=SPARE_OWNER_LIST_LEN).contains(&list.capacity())
+                    && g.spare.owner_nodes.len() < SPARE_OWNER_LISTS
+                {
+                    g.spare.owner_nodes.push(std::mem::take(list));
+                }
+                g.spare.keep_retired_buffer(nodes)
+            });
+            drop(unkept);
+            drop(owner);
         }
+        let unkept = self.graph(|g| g.spare.detach.keep(retired));
+        drop(unkept);
         if let Some(p) = panic {
             resume_unwind(p);
         }
