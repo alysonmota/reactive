@@ -528,8 +528,8 @@ impl Runtime {
                 node_limit: u32::MAX as usize,
                 #[cfg(feature = "diagnostics")]
                 work: Work::default(),
-                hot: Vec::new(),
-                cold: Vec::new(),
+                hot: Vec::with_capacity(RESERVE_NODES),
+                cold: Vec::with_capacity(RESERVE_NODES),
                 free: Vec::new(),
                 marks: Vec::new(),
                 pending: Vec::new(),
@@ -1863,3 +1863,5 @@ impl Drop for Inner {
         }
     }
 }
+/// Node slots reserved by a new runtime, so that small graphs never grow by doubling.
+const RESERVE_NODES: usize = 128;
