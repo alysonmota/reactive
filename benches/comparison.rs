@@ -512,6 +512,41 @@ fn lifecycle<E: Engine + 'static>(c: &mut Criterion) {
     }
 }
 
+/// Memos that are created and never read. A lazy engine skips their first run;
+/// an eager one pays for it at creation. 16 independent chains of 4 memos over
+/// one signal; only the tails of the first `100 - unread` percent of the chains
+/// are read before everything is disposed.
+fn unread<E: Engine + 'static>(c: &mut Criterion) {
+    const CHAINS: usize = 16;
+    const DEPTH: usize = 4;
+    for unread in [0_usize, 50, 90] {
+        let read = CHAINS - CHAINS * unread / 100;
+        let mut group = c.benchmark_group(format!("unread_{unread}pct_create_dispose"));
+        group.bench_function(BenchmarkId::new(E::NAME, CHAINS * DEPTH), |b| {
+            b.iter(|| {
+                let engine = E::new();
+                let input = engine.signal(1);
+                let mut tails = Vec::with_capacity(CHAINS);
+                for chain in 0..CHAINS as u64 {
+                    let mut tail = engine.memo(move |e| e.get(input) + chain);
+                    for _ in 1..DEPTH {
+                        let previous = tail;
+                        tail = engine.memo(move |e| e.read(previous) + 1);
+                    }
+                    tails.push(tail);
+                }
+                let mut sum = 0;
+                for tail in &tails[..read] {
+                    sum += engine.read_top(*tail);
+                }
+                black_box(sum);
+                drop(black_box(engine));
+            })
+        });
+        group.finish();
+    }
+}
+
 fn comparison(c: &mut Criterion) {
     #[cfg(not(panic = "abort"))]
     if std::env::var_os("REACTIVE_REQUIRE_ABORT").is_some() {
@@ -521,6 +556,9 @@ fn comparison(c: &mut Criterion) {
         chain::benchmarks(c);
         return;
     }
+    unread::<Local>(c);
+    unread::<Sycamore>(c);
+    unread::<Leptos>(c);
     signals::<Local>(c);
     signals::<Sycamore>(c);
     signals::<Leptos>(c);
