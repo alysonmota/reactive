@@ -25,6 +25,11 @@ SCENARIOS = {
     "conditional": (2_000, N),
     "fanout": (1_000, N),
     "create_dispose": (200, N),
+    # Eight nodes (the chain plus its effect) or one effect: fixed costs show.
+    "create_dispose_small": (2_000, 8),
+    "owner_effect": (5_000, 1),
+    # A new runtime per iteration with a chain of eight memos and an effect.
+    "fresh_graph": (2_000, 8),
 }
 UNITS = {
     s: "instructions per operation" if work == 1 else "instructions per node"

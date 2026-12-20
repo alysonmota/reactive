@@ -116,6 +116,32 @@ fn main() {
             rt.flush(Default::default()).unwrap();
             rt.dispose(o).unwrap();
         }),
+        // Small-graph lifecycle: fixed owner and effect cost is not diluted.
+        "owner_effect" => Box::new(|_| {
+            let o = rt.with_owner(root, |rt| rt.create_owner(root)).unwrap();
+            let out = out.clone();
+            rt.with_owner(o, |rt| {
+                rt.effect_infallible(move |rt| out.set(input.try_get_copy(rt).unwrap()))
+            })
+            .unwrap();
+            rt.flush(Default::default()).unwrap();
+            rt.dispose(o).unwrap();
+        }),
+        // A new runtime per iteration: growth of its arrays and cold buffer pools.
+        "fresh_graph" => Box::new(|_| {
+            let rt = Runtime::new();
+            let root = rt.create_root().unwrap();
+            let input = signal(&rt, root, 0);
+            build(&rt, root, "chain", 8, input, &out);
+            rt.flush(Default::default()).unwrap();
+            drop(black_box(rt));
+        }),
+        "create_dispose_small" => Box::new(|_| {
+            let o = rt.with_owner(root, |rt| rt.create_owner(root)).unwrap();
+            build(&rt, o, "chain", 8, input, &out);
+            rt.flush(Default::default()).unwrap();
+            rt.dispose(o).unwrap();
+        }),
         shape => {
             let tail = build(&rt, root, shape, N, input, &out);
             let lazy = shape == "lazy";
